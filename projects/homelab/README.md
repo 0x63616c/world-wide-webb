@@ -48,7 +48,9 @@ activation. See [updates](docs/updates.md) and [releases](docs/releases.md).
 | `homelab-mac-mini` | Production application services, including Control Center and monitoring. |
 
 The runner controller admits three jobs in total and one macOS guest.
-Jobs run in disposable guests; the host keeps the GitHub App key. See
+`world-wide-webb`'s jobs run in disposable guests and the host keeps their
+GitHub App key; vov's iOS jobs run on the host itself as `_hostrunner`, with
+its network (see [host runners](docs/host-runners.md)). See
 [runner validation](docs/research/runner-validation.md) and
 [Linux runners](docs/linux-runners.md). Host identities, encrypted secrets and
 service data stay outside generated images and Git plaintext.

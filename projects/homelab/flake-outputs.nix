@@ -294,9 +294,36 @@ in
         book = self.darwinConfigurations.homelab-macbook.config;
         runners = book.homelab.hostRunners;
         account = book.users.users._hostrunner;
-        userSecrets = lib.filterAttrs (
-          _: secret: secret.owner == "_hostrunner" || secret.group == "_hostrunner"
-        ) book.sops.secrets;
+        # A secret the runner user may read: its own, its group's, or one any
+        # group or everyone may read, whoever owns it.
+        reads =
+          digit:
+          builtins.elem digit [
+            "4"
+            "5"
+            "6"
+            "7"
+          ];
+        modeDigit = mode: fromEnd: builtins.substring (builtins.stringLength mode - fromEnd) 1 mode;
+        readableBy =
+          user: secrets:
+          builtins.attrNames (
+            lib.filterAttrs (
+              _: secret:
+              secret.owner == user
+              || secret.group == user
+              || reads (modeDigit secret.mode 2)
+              || reads (modeDigit secret.mode 1)
+            ) secrets
+          );
+        userSecrets = lib.genAttrs (readableBy "_hostrunner" book.sops.secrets) (
+          name: book.sops.secrets.${name}
+        );
+        secretKeys = builtins.toJSON (
+          lib.sort (a: b: a < b) (
+            map (name: "host-runners/files/${name}") (builtins.attrValues runners.secretFiles)
+          )
+        );
         runnersFileSecrets = lib.filterAttrs (
           _: secret: secret.sopsFile == runners.secretsFile
         ) book.sops.secrets;
@@ -313,6 +340,9 @@ in
           package: (package.name or "") == "homelab-host-runners-register"
         ) (throw "homelab-host-runners-register is not installed") book.environment.systemPackages;
         prune = book.system.build.hostRunnerPrune;
+        prunePlist =
+          pkgs.writeText "homelab-host-runners-prune.plist"
+            book.environment.launchDaemons."org.nixos.homelab-host-runners-prune.plist".text;
       in
       assert account.uid == 453 && account.gid == 453 && account.isHidden;
       assert account.home == "/var/lib/_hostrunner" && account.shell == "/usr/bin/false";
@@ -325,6 +355,33 @@ in
       assert builtins.attrNames userSecrets == [ "host-runner-file-build-inputs-r2-read" ];
       assert builtins.attrNames runnersFileSecrets == [ "host-runner-file-build-inputs-r2-read" ];
       assert userSecrets.host-runner-file-build-inputs-r2-read.mode == "0400";
+      assert
+        readableBy "_hostrunner" {
+          world = {
+            owner = "root";
+            group = "wheel";
+            mode = "0444";
+          };
+          group = {
+            owner = "root";
+            group = "staff";
+            mode = "0440";
+          };
+          owned = {
+            owner = "_hostrunner";
+            group = "wheel";
+            mode = "0400";
+          };
+          closed = {
+            owner = "root";
+            group = "wheel";
+            mode = "0600";
+          };
+        } == [
+          "group"
+          "owned"
+          "world"
+        ];
       assert runners.repository == "Virtual-Outfit-Vault/vov" && runners.labels == [ "vov-macos" ];
       assert
         lib.mapAttrs (_: runner: runner.environment) runners.runners == {
@@ -355,25 +412,41 @@ in
           if /usr/bin/grep -q /var/lib/_hostrunner "$common"; then exit 1; fi
         done
         if /usr/bin/grep -q /var/lib/_hostrunner ${register}/bin/homelab-host-runners-register; then exit 1; fi
+
+        # The runners' secrets file holds only the declared files' keys, so
+        # nothing undeclared rides along in it.
+        ${pkgs.yq-go}/bin/yq -o=json 'del(.sops)' ${runners.secretsFile} \
+          | ${pkgs.jq}/bin/jq -e --argjson expected ${lib.escapeShellArg secretKeys} \
+            '[paths(scalars) | map(tostring) | join("/")] | sort == $expected'
+
+        # Pruning runs daily and at load, started by launchd as the runner user.
+        /usr/bin/plutil -lint ${prunePlist}
+        test "$(/usr/bin/plutil -extract UserName raw -o - ${prunePlist})" = _hostrunner
+        test "$(/usr/bin/plutil -extract GroupName raw -o - ${prunePlist})" = _hostrunner
+        test "$(/usr/bin/plutil -extract StartInterval raw -o - ${prunePlist})" = 86400
+        test "$(/usr/bin/plutil -extract RunAtLoad raw -o - ${prunePlist})" = true
+        /usr/bin/grep -q homelab-host-runners-prune-logged ${prunePlist}
         /usr/bin/grep -q 'RUNNER_ALLOW_RUNASROOT=1' ${register}/bin/homelab-host-runners-register
         /usr/bin/grep -q -- '--disableupdate --no-default-labels' ${register}/bin/homelab-host-runners-register
 
         # Pruning drops old runner logs and old cache entries no checkout
         # names, and keeps everything else.
         keep=$(printf 'a%.0s' {1..64}) drop=$(printf 'b%.0s' {1..64}) fresh=$(printf 'c%.0s' {1..64})
-        diag="$PWD/diag" runners="$PWD/runners" cache="$PWD/cache"
-        mkdir -p "$diag" "$runners/vov-1/work/vov/vov" "$cache/placed"
+        runners="$PWD/runners" cache="$PWD/cache"
+        diag="$runners/vov-1/_diag" otherDiag="$runners/vov-2/_diag"
+        mkdir -p "$diag" "$otherDiag" "$runners/vov-1/work/vov/vov" "$cache/placed"
         printf 'sha256 = "%s"\n' "$keep" >"$runners/vov-1/work/vov/vov/build-inputs.toml"
         touch "$diag/new.log" "$cache/placed/new" "$cache/.lock" "$cache/notes"
-        touch -t 202001010000 "$diag/old.log" "$cache/placed/old"
+        touch -t 202001010000 "$diag/old.log" "$otherDiag/old.log" "$cache/placed/old"
         for hash in "$keep" "$drop" "$fresh"; do
           mkdir "$cache/$hash"
           touch "$cache/$hash/model" "$cache/$hash.stamp"
         done
         touch -t 202001010000 "$cache/$keep" "$cache/$keep.stamp" "$cache/$drop" "$cache/$drop.stamp" "$cache/notes"
-        ${prune} "$diag" "$runners" "$cache"
+        ${prune} "$runners" "$cache"
         test -e "$diag/new.log"
         test ! -e "$diag/old.log"
+        test ! -e "$otherDiag/old.log"
         test -d "$cache/$keep"
         test -e "$cache/$keep.stamp"
         test ! -e "$cache/$drop"
@@ -385,13 +458,12 @@ in
         test -e "$cache/.lock"
         test -e "$cache/notes"
 
-        # A fetch holding the cache's lock means nothing in the cache is pruned.
+        # A fetch holding the cache's lock means nothing in the cache is pruned,
+        # and pruning says so and tries again next time.
         mkdir "$cache/$drop"
         touch -t 202001010000 "$cache/$drop"
-        if /usr/bin/lockf -k "$cache/.lock" ${prune} "$diag" "$runners" "$cache"; then
-          echo "pruned while the cache was locked" >&2
-          exit 1
-        fi
+        /usr/bin/lockf -k "$cache/.lock" ${prune} "$runners" "$cache" >locked.out
+        /usr/bin/grep -q 'in use; pruning it next time' locked.out
         test -d "$cache/$drop"
         touch "$out"
       '';

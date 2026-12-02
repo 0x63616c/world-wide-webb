@@ -73,15 +73,26 @@ let
     }
   '';
 
-  # Prunes, as the runner user, what jobs leave behind: runner logs older than
-  # 14 days, and vov's build-input cache entries untouched for 30 days that no
-  # runner's checkout names, under the cache's own lock so never during a fetch.
+  # Prunes, as the runner user, what jobs leave behind: every runner's logs
+  # older than 14 days, and vov's build-input cache entries untouched for 30
+  # days that no runner's checkout names, under the cache's own lock so never
+  # during a fetch. Checkouts and build output are left alone.
   prune = pkgs.writeShellScript "homelab-host-runner-prune" ''
     set -euo pipefail
-    diag="$1" runners="$2" cache="$3"
-    /usr/bin/find "$diag" -type f -mtime +14 -delete
+    runners="$1" cache="$2"
+    for diag in "$runners"/*/_diag; do
+      if [ -d "$diag" ]; then
+        /usr/bin/find "$diag" -type f -mtime +14 -delete
+      fi
+    done
     [ -d "$cache" ] || exit 0
-    exec /usr/bin/lockf -s -k -t 0 "$cache/.lock" ${pruneCache} "$runners" "$cache"
+    status=0
+    /usr/bin/lockf -s -k -t 0 "$cache/.lock" ${pruneCache} "$runners" "$cache" || status=$?
+    if [ "$status" = 75 ]; then
+      echo "the build-input cache is in use; pruning it next time"
+      exit 0
+    fi
+    exit "$status"
   '';
   pruneCache = pkgs.writeShellScript "homelab-host-runner-prune-cache" ''
     set -euo pipefail
@@ -110,7 +121,6 @@ let
     TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)"
     export TMPDIR
     dir="$1"
-    ${prune} "$dir/_diag" ${stateDirectory} "$HOME/.cache/vov/build-inputs" || echo "pruning failed; starting anyway"
     cd "$dir/work"
     exec "$dir/bin/Runner.Listener" run
   '';
@@ -212,6 +222,32 @@ let
     done
   '';
 
+  # Prunes daily and at load, whether or not the runners restart. launchd
+  # starts it as the runner user, never as root.
+  pruneDaemon = {
+    command = lib.escapeShellArgs [
+      "${pkgs.writeShellScript "homelab-host-runners-prune-logged" ''
+        exec > >(/usr/bin/logger -t homelab-host-runners-prune) 2>&1
+        exec ${prune} ${stateDirectory} "$HOME/.cache/vov/build-inputs"
+      ''}"
+    ];
+    serviceConfig = {
+      UserName = user;
+      GroupName = user;
+      EnvironmentVariables = {
+        HOME = home;
+        PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+      };
+      RunAtLoad = true;
+      StartInterval = 86400;
+      ProcessType = "Background";
+      LowPriorityIO = true;
+      Umask = 63;
+      StandardOutPath = "/dev/null";
+      StandardErrorPath = "/dev/null";
+    };
+  };
+
   runnerType = lib.types.submodule {
     options.environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -288,24 +324,28 @@ in
         mode = "0400";
       }
     ) cfg.secretFiles;
-    launchd.daemons = lib.mapAttrs' (
-      name: runner:
-      lib.nameValuePair "homelab-host-runner-${name}" {
-        command = lib.escapeShellArgs [ "${start name runner}" ];
-        serviceConfig = {
-          EnvironmentVariables = {
-            HOME = "/var/root";
-            PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+    launchd.daemons =
+      lib.mapAttrs' (
+        name: runner:
+        lib.nameValuePair "homelab-host-runner-${name}" {
+          command = lib.escapeShellArgs [ "${start name runner}" ];
+          serviceConfig = {
+            EnvironmentVariables = {
+              HOME = "/var/root";
+              PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+            };
+            RunAtLoad = true;
+            KeepAlive = true;
+            ThrottleInterval = 30;
+            Umask = 18;
+            StandardOutPath = "/dev/null";
+            StandardErrorPath = "/dev/null";
           };
-          RunAtLoad = true;
-          KeepAlive = true;
-          ThrottleInterval = 30;
-          Umask = 18;
-          StandardOutPath = "/dev/null";
-          StandardErrorPath = "/dev/null";
-        };
-      }
-    ) cfg.runners;
+        }
+      ) cfg.runners
+      // {
+        homelab-host-runners-prune = pruneDaemon;
+      };
     system.build.hostRunnerPrune = prune;
   };
 }
