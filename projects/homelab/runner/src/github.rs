@@ -75,33 +75,6 @@ impl fmt::Debug for JitConfig {
         f.write_str("JitConfig([REDACTED])")
     }
 }
-/// A short-lived token that registers one persistent runner; never Serialize or logged.
-pub struct RegistrationToken(Zeroizing<String>);
-impl RegistrationToken {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-impl fmt::Debug for RegistrationToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RegistrationToken([REDACTED])")
-    }
-}
-/// Installation token permissions. Persistent host runners only register, so they never ask for
-/// the controller's actions read access, which their App need not grant.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum TokenScope {
-    Controller,
-    Registration,
-}
-impl TokenScope {
-    fn permissions(self) -> serde_json::Value {
-        match self {
-            Self::Controller => serde_json::json!({"actions": "read", "administration": "write"}),
-            Self::Registration => serde_json::json!({"administration": "write"}),
-        }
-    }
-}
 #[derive(Debug)]
 pub struct JitRegistration {
     pub runner: Runner,
@@ -217,7 +190,7 @@ pub struct GithubApi {
     client: Client,
     base_url: String,
     credentials: AppCredentials,
-    tokens: BTreeMap<(u64, u64, TokenScope), CachedToken>,
+    tokens: BTreeMap<(u64, u64), CachedToken>,
     not_before: u64,
     poll_interval_seconds: u64,
     requests: u64,
@@ -292,34 +265,23 @@ impl GithubApi {
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
-        for scope in [TokenScope::Controller, TokenScope::Registration] {
-            self.tokens.insert(
-                (repo.installation_id, repo.repository_id, scope),
-                CachedToken {
-                    value: Zeroizing::new("fixture-only-token".into()),
-                    expires_at: now() + 3600,
-                },
-            );
-        }
+        self.tokens.insert(
+            (repo.installation_id, repo.repository_id),
+            CachedToken {
+                value: Zeroizing::new("fixture-only-token".into()),
+                expires_at: now() + 3600,
+            },
+        );
     }
     pub fn retry_not_before(&self) -> u64 {
         self.not_before
     }
 
     async fn token(&mut self, repo: &Repository) -> Result<String, ApiError> {
-        self.scoped_token(repo, TokenScope::Controller).await
-    }
-    async fn scoped_token(
-        &mut self,
-        repo: &Repository,
-        scope: TokenScope,
-    ) -> Result<String, ApiError> {
         repo.validate()?;
         let now = now();
         self.check_backoff("installation_token", now)?;
-        if let Some(token) = self
-            .tokens
-            .get(&(repo.installation_id, repo.repository_id, scope))
+        if let Some(token) = self.tokens.get(&(repo.installation_id, repo.repository_id))
             && token.expires_at > now + 60
         {
             return Ok(token.value.to_string());
@@ -355,7 +317,7 @@ impl GithubApi {
             token: String,
             expires_at: String,
         }
-        let body = serde_json::json!({"repository_ids": [repo.repository_id], "permissions": scope.permissions()});
+        let body = serde_json::json!({"repository_ids": [repo.repository_id], "permissions": {"actions": "read", "administration": "write"}});
         let response: TokenResponse = self
             .request(
                 Method::POST,
@@ -379,7 +341,7 @@ impl GithubApi {
         }
         let value = response.token.clone();
         self.tokens.insert(
-            (repo.installation_id, repo.repository_id, scope),
+            (repo.installation_id, repo.repository_id),
             CachedToken {
                 value: Zeroizing::new(response.token),
                 expires_at,
@@ -766,35 +728,6 @@ impl GithubApi {
             config: JitConfig(Zeroizing::new(response.encoded_jit_config)),
         })
     }
-    /// Mint a token that registers a persistent runner. Registering it is the caller's mutation,
-    /// so an uncertain response here never leaves a runner behind.
-    pub async fn create_registration_token(
-        &mut self,
-        repo: &Repository,
-    ) -> Result<RegistrationToken, ApiError> {
-        #[derive(Deserialize)]
-        struct TokenResponse {
-            token: String,
-        }
-        let token = Zeroizing::new(self.scoped_token(repo, TokenScope::Registration).await?);
-        let response: TokenResponse = self
-            .request(
-                Method::POST,
-                &format!("{}/actions/runners/registration-token", repo.path()),
-                &token,
-                None,
-                "registration_token",
-                false,
-            )
-            .await?;
-        if response.token.is_empty() {
-            return Err(ApiError::new(
-                "registration_token",
-                ErrorCategory::InvalidResponse,
-            ));
-        }
-        Ok(RegistrationToken(Zeroizing::new(response.token)))
-    }
     pub async fn list_runners(&mut self, repo: &Repository) -> Result<Vec<Runner>, ApiError> {
         #[derive(Deserialize)]
         struct Runners {
@@ -977,15 +910,13 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
-        for scope in [TokenScope::Controller, TokenScope::Registration] {
-            api.tokens.insert(
-                (10, 20, scope),
-                CachedToken {
-                    value: Zeroizing::new("fixture-only-token".into()),
-                    expires_at: now() + 3600,
-                },
-            );
-        }
+        api.tokens.insert(
+            (10, 20),
+            CachedToken {
+                value: Zeroizing::new("fixture-only-token".into()),
+                expires_at: now() + 3600,
+            },
+        );
         (api, handle)
     }
     #[test]
@@ -1424,46 +1355,6 @@ mod tests {
         assert!(!format!("{error:?}").contains("PRIVATE_SETTINGS_SENTINEL"));
         handle.join().unwrap();
     }
-    #[tokio::test]
-    async fn registration_token_comes_from_the_repository_and_is_redacted() {
-        let (mut api, handle) = fixture(vec![Reply {
-            path: "/repos/allowed/repo/actions/runners/registration-token".into(),
-            status: 201,
-            headers: "",
-            body: serde_json::json!({"token":"fixture-registration-token","expires_at":"2026-12-01T01:00:00Z"}),
-        }]);
-        let token = api.create_registration_token(&repo()).await.unwrap();
-        assert_eq!(token.as_str(), "fixture-registration-token");
-        assert_eq!(format!("{token:?}"), "RegistrationToken([REDACTED])");
-        let requests = handle.join().unwrap();
-        assert!(
-            requests[0].starts_with("POST /repos/allowed/repo/actions/runners/registration-token ")
-        );
-        assert!(!requests[0].contains("fixture-registration-token"));
-    }
-    #[tokio::test]
-    async fn empty_or_rejected_registration_token_is_an_error() {
-        let (mut api, handle) = fixture(vec![
-            Reply {
-                path: "/repos/allowed/repo/actions/runners/registration-token".into(),
-                status: 201,
-                headers: "",
-                body: serde_json::json!({"token":""}),
-            },
-            Reply {
-                path: "/repos/allowed/repo/actions/runners/registration-token".into(),
-                status: 403,
-                headers: "",
-                body: serde_json::json!({"message":"Resource not accessible by integration"}),
-            },
-        ]);
-        let empty = api.create_registration_token(&repo()).await.unwrap_err();
-        assert_eq!(empty.category, ErrorCategory::InvalidResponse);
-        let rejected = api.create_registration_token(&repo()).await.unwrap_err();
-        assert_eq!(rejected.category, ErrorCategory::Rejected);
-        assert!(!rejected.to_string().contains("Resource not accessible"));
-        handle.join().unwrap();
-    }
     #[test]
     fn invalid_repository_and_sensitive_debug_are_safe() {
         let mut repo = repo();
@@ -1525,7 +1416,8 @@ tYifXsfvQyTLNOLJwWTbFqNOFogOcspOt4w0cv4h8wjRTf2okb81SGHHDv6Pq8Xb
 jQIDAQAB
 -----END PUBLIC KEY-----
 "#;
-    fn serve_one_installation_token() -> (std::net::SocketAddr, std::thread::JoinHandle<String>) {
+    #[tokio::test]
+    async fn signs_app_jwt_and_mints_repository_restricted_short_lived_token_once() {
         use std::{
             io::{Read, Write},
             net::TcpListener,
@@ -1567,9 +1459,6 @@ jQIDAQAB
             write!(stream,"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",body.len(),body).unwrap();
             request
         });
-        (address, handle)
-    }
-    fn api_with_key(address: std::net::SocketAddr) -> (GithubApi, tempfile::TempDir) {
         let directory = tempfile::tempdir().unwrap();
         let key_path = directory.path().join("fixture.pem");
         std::fs::write(&key_path, TEST_KEY).unwrap();
@@ -1584,15 +1473,6 @@ jQIDAQAB
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
-        (api, directory)
-    }
-    fn request_body(request: &str) -> serde_json::Value {
-        serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
-    }
-    #[tokio::test]
-    async fn signs_app_jwt_and_mints_repository_restricted_short_lived_token_once() {
-        let (address, handle) = serve_one_installation_token();
-        let (mut api, _directory) = api_with_key(address);
         let repo = Repository {
             owner: "allowed".into(),
             name: "repo".into(),
@@ -1616,8 +1496,10 @@ jQIDAQAB
                 .to_ascii_lowercase()
                 .contains(&format!("x-github-api-version: {API_VERSION}"))
         );
+        let body: serde_json::Value =
+            serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(
-            request_body(&request),
+            body,
             serde_json::json!({"repository_ids":[20],"permissions":{"actions":"read","administration":"write"}})
         );
         let jwt = request
@@ -1634,30 +1516,5 @@ jQIDAQAB
         assert_eq!(claims["iss"], "1234");
         assert!(claims["exp"].as_u64().unwrap() <= now() + 540);
         assert!(claims["iat"].as_u64().unwrap() <= now());
-    }
-    #[tokio::test]
-    async fn registration_scope_asks_only_to_administer_and_is_cached_apart() {
-        let (address, handle) = serve_one_installation_token();
-        let (mut api, _directory) = api_with_key(address);
-        let repo = Repository {
-            owner: "allowed".into(),
-            name: "repo".into(),
-            repository_id: 20,
-            installation_id: 10,
-        };
-        assert_eq!(
-            api.scoped_token(&repo, TokenScope::Registration)
-                .await
-                .unwrap(),
-            "fixture-installation-token"
-        );
-        let request = handle.join().unwrap();
-        assert!(request.starts_with("POST /app/installations/10/access_tokens "));
-        assert_eq!(
-            request_body(&request),
-            serde_json::json!({"repository_ids":[20],"permissions":{"administration":"write"}})
-        );
-        assert!(api.tokens.contains_key(&(10, 20, TokenScope::Registration)));
-        assert!(!api.tokens.contains_key(&(10, 20, TokenScope::Controller)));
     }
 }

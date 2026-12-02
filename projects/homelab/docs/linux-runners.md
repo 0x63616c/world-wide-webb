@@ -1,12 +1,10 @@
 # Linux runners and shared capacity
 
-The MacBook controller supports three owned attempts across both platforms and
-one macOS guest (the controller allows up to four and two). Each macOS guest
-defaults to 4 vCPUs/8 GiB; Linux uses 2 vCPUs/4 GiB. Host budgets are 6 vCPUs/12
-GiB guest RAM, half the host: the [host runners](host-runners.md) use the rest,
-and their load can pause admission through the memory-pressure gate below. Three
-Linux jobs may borrow all capacity; eligible uncovered macOS demand takes the next
-suitable released slot without interrupting existing jobs. Starting and cleaning attempts
+The MacBook controller supports four owned attempts across both platforms and
+at most two macOS guests. Each macOS guest defaults to 4 vCPUs/8 GiB; Linux uses
+2 vCPUs/4 GiB. Host budgets are 12 vCPUs/24 GiB guest RAM. Four Linux jobs may
+borrow all capacity; eligible uncovered macOS demand takes the next suitable
+released slot without interrupting existing jobs. Starting and cleaning attempts
 retain their reservations.
 
 ## Scheduling and diagnostics
@@ -119,9 +117,15 @@ approving the audit. GitHub can independently dispatch any matching queued job;
 controller discovery cannot protect an underspecified workflow after registration.
 The initial `world-wide-webb` static workflow audit passed at `242eb8f4a`.
 
-`Virtual-Outfit-Vault/vov` was a second repository here until its Linux jobs moved
-to its own cluster and the App was uninstalled from its organization; its entry is
-removed. Its iOS check runs on the [host runners](host-runners.md) instead.
+`Virtual-Outfit-Vault/vov` is a temporary second repository until it moves to
+hosted runners. Its static audit passed at `f4213cb33` (one job, `check.yml`,
+SHA-pinned actions and no reusable workflows). Its entry in
+`hosts/homelab-macbook.nix` stays commented out until the App installation ID is
+known and its trust review sets `trustApproved`. vov jobs must use exactly
+`[self-hosted, Linux, ARM64, homelab-linux]`: never `homelab-tart`,
+`homelab-operations` or generic labels alone. Re-run the audit when vov's
+workflows change. To remove it, first change vov's `runs-on` so no job waits on
+this pool, then delete the entry and uninstall the App from the org.
 
 Configure a validated profile in `hosts/homelab-macbook.nix`:
 

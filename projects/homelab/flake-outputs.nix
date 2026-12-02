@@ -47,7 +47,6 @@ let
         ./modules/secrets.nix
         ./modules/containers.nix
         ./modules/runners.nix
-        ./modules/host-runners.nix
         ./modules/homeassistant.nix
         ./modules/updates.nix
         ./modules/operations.nix
@@ -286,54 +285,6 @@ in
       assert deployment.services == [ "home-assistant" ];
       assert plan.hosts.example.services == deployment.services;
       pkgs.runCommand "homelab-service-assignments-check" { } ''
-        touch "$out"
-      '';
-    host-runners =
-      let
-        book = self.darwinConfigurations.homelab-macbook.config;
-        runners = book.homelab.hostRunners;
-        account = book.users.users._hostrunner;
-        userSecrets = pkgs.lib.filterAttrs (
-          _: secret: secret.owner == "_hostrunner" || secret.group == "_hostrunner"
-        ) book.sops.secrets;
-        plist =
-          name:
-          pkgs.writeText "homelab-host-runner-${name}.plist"
-            book.environment.launchDaemons."org.nixos.homelab-host-runner-${name}.plist".text;
-      in
-      assert account.uid == 453 && account.gid == 453 && account.isHidden;
-      assert account.home == "/var/lib/_hostrunner" && account.shell == "/usr/bin/false";
-      assert builtins.elem "_hostrunner" book.users.knownUsers;
-      assert pkgs.lib.hasInfix "_hostrunner must not be an administrator"
-        book.system.activationScripts.preActivation.text;
-      # The runner user reads only the build-input download key: never an age
-      # identity, the registering App's key or a release credential.
-      assert
-        builtins.attrNames userSecrets == [
-          "host-runner-environment-BUILD_INPUTS_R2_READ_ACCESS_KEY_ID"
-          "host-runner-environment-BUILD_INPUTS_R2_READ_SECRET_ACCESS_KEY"
-        ];
-      assert book.sops.secrets.host-runner-github-app-key.owner == "root";
-      assert book.sops.secrets.host-runner-github-app-key.mode == "0400";
-      assert runners.repository == "Virtual-Outfit-Vault/vov" && runners.labels == [ "vov-macos" ];
-      assert
-        pkgs.lib.mapAttrs (_: runner: runner.environment) runners.runners == {
-          homelab-macbook-vov-1.VOV_SLOT = "1";
-          homelab-macbook-vov-2.VOV_SLOT = "2";
-        };
-      assert book.homelab.runners.tart.maxMacOSGuests == 1;
-      assert !(book.homelab.runners.repositories ? "Virtual-Outfit-Vault/vov");
-      pkgs.runCommand "homelab-host-runners-check" { } ''
-        for plist in ${plist "homelab-macbook-vov-1"} ${plist "homelab-macbook-vov-2"}; do
-          /usr/bin/plutil -lint "$plist"
-          if /usr/bin/plutil -extract UserName raw -o - "$plist" >/dev/null 2>&1; then
-            echo "$plist: the root wrapper registers, then drops to _hostrunner itself" >&2
-            exit 1
-          fi
-          test "$(/usr/bin/plutil -extract KeepAlive raw -o - "$plist")" = true
-          test "$(/usr/bin/plutil -extract ThrottleInterval raw -o - "$plist")" = 30
-          /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$plist" | /usr/bin/grep -q '^/bin/wait4path /nix/store && exec '
-        done
         touch "$out"
       '';
     management-client = self.packages.${system}.homelab;
