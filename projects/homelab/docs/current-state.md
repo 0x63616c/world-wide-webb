@@ -45,9 +45,10 @@ assignment. `hosts/<name>.nix` holds each host's settings.
 
 - M2, 32 GB, about 500 GB. `caffeinate` keeps it awake on AC with the lid closed.
 - No assigned services.
-- Runner pool: four jobs in total, at most two macOS guests, in disposable Tart guests.
-  It serves `0x63616c/world-wide-webb` and, temporarily, `Virtual-Outfit-Vault/vov`
-  ([Linux runners](linux-runners.md), [runner operations](operations-runners.md)).
+- Runner pool: three jobs in total, one macOS guest, in disposable Tart guests, for
+  `0x63616c/world-wide-webb` ([Linux runners](linux-runners.md), [runner operations](operations-runners.md)).
+- Two persistent host runners for `Virtual-Outfit-Vault/vov`'s iOS check, label
+  `vov-macos`, as the non-administrator `_hostrunner` ([host runners](host-runners.md)).
 - The non-administrator `coding` account (UID 502) with its tools and Xcode 27.2
   ([coding](coding.md), [Rex](rex.md)).
 

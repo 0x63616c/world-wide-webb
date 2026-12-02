@@ -71,6 +71,38 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    /// Print a short-lived token that registers one persistent host runner, for its installer to
+    /// pass to config.sh through the environment.
+    RegistrationToken {
+        #[arg(long)]
+        app_id: String,
+        #[arg(long)]
+        app_key_file: PathBuf,
+        /// owner/name
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        repository_id: u64,
+        #[arg(long)]
+        installation_id: u64,
+    },
+}
+fn repository(
+    name: &str,
+    repository_id: u64,
+    installation_id: u64,
+) -> Result<homelab_runner::github::Repository, Box<dyn std::error::Error>> {
+    match name.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, repo] if !owner.is_empty() && !repo.is_empty() => {
+            Ok(homelab_runner::github::Repository {
+                owner: (*owner).into(),
+                name: (*repo).into(),
+                repository_id,
+                installation_id,
+            })
+        }
+        _ => Err("repository must be owner/name".into()),
+    }
 }
 fn root() -> Result<(), Box<dyn std::error::Error>> {
     if rustix::process::geteuid().is_root() {
@@ -278,6 +310,22 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             homelab_runner::provision::provision(&softnet_source, &helper_directory)?;
             println!("runner service directories and privileged helper provisioned");
         }
+        Command::RegistrationToken {
+            app_id,
+            app_key_file,
+            repository: name,
+            repository_id,
+            installation_id,
+        } => {
+            let repository = repository(&name, repository_id, installation_id)?;
+            let mut api =
+                homelab_runner::github::GithubApi::new(homelab_runner::github::AppCredentials {
+                    app_id,
+                    private_key_path: app_key_file,
+                })?;
+            let token = api.create_registration_token(&repository).await?;
+            println!("{}", token.as_str());
+        }
         Command::KeychainCheck { config } => {
             let config = RuntimeConfig::load(&config)?;
             let keychain = config
@@ -297,6 +345,18 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn registration_repository_is_exactly_owner_and_name() {
+        let parsed = repository("Virtual-Outfit-Vault/vov", 3, 4).unwrap();
+        assert_eq!(
+            (parsed.owner.as_str(), parsed.name.as_str()),
+            ("Virtual-Outfit-Vault", "vov")
+        );
+        assert_eq!((parsed.repository_id, parsed.installation_id), (3, 4));
+        for invalid in ["vov", "/vov", "owner/", "a/b/c", ""] {
+            assert!(repository(invalid, 3, 4).is_err(), "{invalid}");
+        }
+    }
     #[test]
     fn offline_journal_inspection_requires_exclusive_idle_valid_state() {
         let root = tempfile::tempdir().unwrap();
