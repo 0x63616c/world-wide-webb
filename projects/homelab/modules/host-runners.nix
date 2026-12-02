@@ -1,0 +1,311 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.homelab.hostRunners;
+  runnerPackage = import ../packages/runner.nix { inherit pkgs; };
+  # The official runner, unpacked read-only. Each runner runs a root-owned copy:
+  # the runner keeps its registration beside its own binaries and resolves
+  # symlinks to them, so it cannot run from the store itself.
+  program = pkgs.runCommand "actions-runner-${runnerPackage.runnerVersion}" { } ''
+    mkdir "$out"
+    tar -xzf ${runnerPackage.runnerArchive} -C "$out"
+  '';
+  user = "_hostrunner";
+  uid = 453;
+  home = "/var/lib/${user}";
+  stateDirectory = "/var/lib/homelab-host-runners";
+  path = lib.concatStringsSep ":" [
+    "/run/current-system/sw/bin"
+    "/nix/var/nix/profiles/default/bin"
+    "/usr/bin"
+    "/bin"
+    "/usr/sbin"
+    "/sbin"
+  ];
+  label = name: "org.nixos.homelab-host-runner-${name}";
+  labels = lib.concatStringsSep "," cfg.labels;
+  # What a runner was registered as. A runner whose record differs, or that has
+  # none, waits for root to register it again.
+  registration = name: "${cfg.repository} ${name} ${labels}";
+  fileSecret = name: "host-runner-file-${name}";
+  fileEnvironment = lib.mapAttrsToList (
+    variable: name: "${variable}=${config.sops.secrets.${fileSecret name}.path}"
+  ) cfg.secretFiles;
+
+  # Shared by the daemons and the register command. All of it runs as root and
+  # touches only root-owned paths: the state directory, each runner's directory
+  # in it, the program copied there and its registration. The two directories
+  # the runner user owns, _diag and work, are created inside a directory that
+  # user cannot change, and root never touches them again.
+  common = pkgs.writeText "homelab-host-runners-common.sh" ''
+    state=${stateDirectory}
+    program=${program}
+
+    registered() {
+      [ -s "$state/$1/.runner" ] && [ "$(cat "$state/$1/registration" 2>/dev/null)" = "$2" ]
+    }
+
+    install_program() {
+      local dir="$1" entry
+      for entry in "$program"/*; do
+        /bin/rm -rf "''${dir:?}/''${entry##*/}"
+      done
+      /bin/cp -R "$program"/ "$dir"/
+    }
+
+    prepare() {
+      local dir="$state/$1" owned
+      /usr/bin/install -d -m 0755 -o root -g wheel "$state" "$dir"
+      if [ "$(cat "$dir/.program" 2>/dev/null)" != "$program" ]; then
+        install_program "$dir"
+        printf '%s\n' "$program" >"$dir/.program"
+        echo "installed $program"
+      fi
+      for owned in _diag work; do
+        if [ ! -d "$dir/$owned" ]; then
+          /usr/bin/install -d -m 0700 -o ${user} -g ${user} "$dir/$owned"
+        fi
+      done
+    }
+  '';
+
+  # Prunes, as the runner user, what jobs leave behind: runner logs older than
+  # 14 days, and vov's build-input cache entries untouched for 30 days that no
+  # runner's checkout names, under the cache's own lock so never during a fetch.
+  prune = pkgs.writeShellScript "homelab-host-runner-prune" ''
+    set -euo pipefail
+    diag="$1" runners="$2" cache="$3"
+    /usr/bin/find "$diag" -type f -mtime +14 -delete
+    [ -d "$cache" ] || exit 0
+    exec /usr/bin/lockf -s -k -t 0 "$cache/.lock" ${pruneCache} "$runners" "$cache"
+  '';
+  pruneCache = pkgs.writeShellScript "homelab-host-runner-prune-cache" ''
+    set -euo pipefail
+    runners="$1" cache="$2"
+    keep="$(cat "$runners"/*/work/*/*/build-inputs.toml 2>/dev/null | /usr/bin/grep -oE '[0-9a-f]{64}' || true)"
+    for entry in "$cache"/*; do
+      name="''${entry##*/}"
+      hash="''${name%.stamp}"
+      [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || continue
+      if printf '%s\n' "$keep" | /usr/bin/grep -qx "$hash"; then
+        continue
+      fi
+      if [ -n "$(/usr/bin/find "$entry" -maxdepth 0 -mtime +30)" ]; then
+        /bin/rm -rf "$entry"
+      fi
+    done
+    if [ -d "$cache/placed" ]; then
+      /usr/bin/find "$cache/placed" -type f -mtime +30 -delete
+    fi
+  '';
+
+  # Runs as the runner user inside its own launchd user domain, which the
+  # Simulator service needs.
+  job = pkgs.writeShellScript "homelab-host-runner-job" ''
+    set -euo pipefail
+    TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)"
+    export TMPDIR
+    dir="$1"
+    ${prune} "$dir/_diag" ${stateDirectory} "$HOME/.cache/vov/build-inputs" || echo "pruning failed; starting anyway"
+    cd "$dir/work"
+    exec "$dir/bin/Runner.Listener" run
+  '';
+
+  start =
+    name: runner:
+    pkgs.writeShellScript "homelab-host-runner-${name}" ''
+      set -euo pipefail
+      umask 022
+      exec > >(/usr/bin/logger -t homelab-host-runner-${name}) 2>&1
+      source ${common}
+      /usr/bin/install -d -m 0755 -o root -g wheel "$state" "$state/${name}"
+      if ! registered ${name} ${lib.escapeShellArg (registration name)}; then
+        echo "${name} is not registered; run homelab-host-runners-register as root (docs/host-runners.md)"
+        until registered ${name} ${lib.escapeShellArg (registration name)}; do
+          /bin/sleep 60
+        done
+      fi
+      prepare ${name}
+      exec /bin/launchctl asuser ${toString uid} /usr/bin/sudo -u ${user} /usr/bin/env -i \
+        HOME=${home} USER=${user} LOGNAME=${user} PATH=${path} LANG=en_US.UTF-8 \
+        ${
+          lib.escapeShellArgs (
+            lib.mapAttrsToList (key: value: "${key}=${value}") runner.environment ++ fileEnvironment
+          )
+        } \
+        ${job} "$state/${name}"
+    '';
+
+  # Registers runners with a registration token read from stdin: the ones named,
+  # or every runner that is not registered. config.sh runs as root in a
+  # root-only copy of the program, so the token never reaches anything the
+  # runner user can change; only the registration it writes is moved into place.
+  register = pkgs.writeShellScriptBin "homelab-host-runners-register" ''
+    set -euo pipefail
+    umask 022
+    source ${common}
+    declare -A wanted=(${
+      lib.concatStrings (
+        lib.mapAttrsToList (name: _: "[${name}]=${lib.escapeShellArg (registration name)} ") cfg.runners
+      )
+    })
+    if [ "$(/usr/bin/id -u)" != 0 ]; then
+      echo "homelab-host-runners-register: run it as root" >&2
+      exit 1
+    fi
+    names=("$@")
+    if [ "''${#names[@]}" = 0 ]; then
+      for name in "''${!wanted[@]}"; do
+        registered "$name" "''${wanted[$name]}" || names+=("$name")
+      done
+      if [ "''${#names[@]}" = 0 ]; then
+        echo "every runner is registered"
+        exit 0
+      fi
+    fi
+    for name in "''${names[@]}"; do
+      if [ -z "''${wanted[$name]+set}" ]; then
+        echo "homelab-host-runners-register: no runner named $name" >&2
+        exit 2
+      fi
+    done
+    if [ -t 0 ]; then
+      read -rsp "registration token for ${cfg.repository}: " token
+      echo
+    else
+      IFS= read -r token || true
+    fi
+    if [ -z "$token" ]; then
+      echo "homelab-host-runners-register: no registration token on stdin" >&2
+      exit 2
+    fi
+    for name in "''${names[@]}"; do
+      dir="$state/$name"
+      staging="$state/.registering-$name"
+      /bin/rm -f "$dir/registration"
+      /bin/launchctl kickstart -k "system/${label "$name"}" >/dev/null 2>&1 || true
+      prepare "$name"
+      /bin/rm -rf "$staging"
+      /usr/bin/install -d -m 0700 -o root -g wheel "$staging"
+      install_program "$staging"
+      (
+        cd "$staging"
+        export HOME=/var/root PATH=${path} LANG=en_US.UTF-8 RUNNER_ALLOW_RUNASROOT=1
+        export ACTIONS_RUNNER_INPUT_TOKEN="$token"
+        ./config.sh --unattended --replace --disableupdate --no-default-labels \
+          --url https://github.com/${cfg.repository} --name "$name" \
+          --labels ${labels} --work "$dir/work"
+      )
+      for file in .runner .credentials .credentials_rsaparams .env .path; do
+        /usr/sbin/chown root:${user} "$staging/$file"
+        /bin/chmod 0440 "$staging/$file"
+        /bin/mv -f "$staging/$file" "$dir/$file"
+      done
+      /bin/rm -rf "$staging"
+      printf '%s\n' "''${wanted[$name]}" >"$dir/registration"
+      /bin/launchctl kickstart -k "system/${label "$name"}" >/dev/null 2>&1 || true
+      echo "registered $name"
+    done
+  '';
+
+  runnerType = lib.types.submodule {
+    options.environment = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Plain, non-secret variables for this runner's jobs, such as a fixed slot.";
+    };
+  };
+  reservedVariables = [
+    "HOME"
+    "USER"
+    "LOGNAME"
+    "PATH"
+    "LANG"
+    "TMPDIR"
+  ];
+  variables =
+    lib.concatMap (runner: builtins.attrNames runner.environment) (builtins.attrValues cfg.runners)
+    ++ builtins.attrNames cfg.secretFiles;
+in
+{
+  options.homelab.hostRunners = {
+    enable = lib.mkEnableOption "persistent GitHub Actions runners installed on the host itself";
+    repository = lib.mkOption {
+      type = lib.types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
+      description = "owner/name of the one repository these runners serve.";
+    };
+    labels = lib.mkOption {
+      type = lib.types.nonEmptyListOf (lib.types.strMatching "[a-z0-9-]+");
+      description = "The runners' only labels: GitHub's default labels are not added.";
+    };
+    runners = lib.mkOption {
+      type = lib.types.attrsOf runnerType;
+      default = { };
+      description = "One persistent runner per entry, keyed by its registered name.";
+    };
+    secretFiles = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.strMatching "[a-z0-9-]+");
+      default = { };
+      description = "Variables naming a file the runner user can read, each mapped to its key under host-runners/files/ in secretsFile. Jobs see only the path.";
+    };
+    secretsFile = lib.mkOption {
+      type = lib.types.path;
+      description = "SOPS file holding host-runners/files/<name>.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = builtins.length (builtins.attrNames cfg.runners) <= 2;
+        message = "Host runners run at most two at once.";
+      }
+      {
+        assertion = lib.all (name: builtins.match "[a-z0-9-]+" name != null) (
+          builtins.attrNames cfg.runners
+        );
+        message = "Host runner names are lower-case letters, digits and hyphens.";
+      }
+      {
+        assertion = lib.all (
+          name: builtins.match "[A-Z][A-Z0-9_]*" name != null && !(builtins.elem name reservedVariables)
+        ) variables;
+        message = "Host runner variable names are upper-case and never HOME, USER, LOGNAME, PATH, LANG or TMPDIR.";
+      }
+    ];
+    environment.systemPackages = [ register ];
+    sops.secrets = lib.mapAttrs' (
+      _: name:
+      lib.nameValuePair (fileSecret name) {
+        key = "host-runners/files/${name}";
+        sopsFile = cfg.secretsFile;
+        owner = user;
+        group = user;
+        mode = "0400";
+      }
+    ) cfg.secretFiles;
+    launchd.daemons = lib.mapAttrs' (
+      name: runner:
+      lib.nameValuePair "homelab-host-runner-${name}" {
+        command = lib.escapeShellArgs [ "${start name runner}" ];
+        serviceConfig = {
+          EnvironmentVariables = {
+            HOME = "/var/root";
+            PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+          };
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 30;
+          Umask = 18;
+          StandardOutPath = "/dev/null";
+          StandardErrorPath = "/dev/null";
+        };
+      }
+    ) cfg.runners;
+    system.build.hostRunnerPrune = prune;
+  };
+}
