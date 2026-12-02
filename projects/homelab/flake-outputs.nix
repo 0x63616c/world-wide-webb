@@ -47,6 +47,7 @@ let
         ./modules/secrets.nix
         ./modules/containers.nix
         ./modules/runners.nix
+        ./modules/host-runners.nix
         ./modules/homeassistant.nix
         ./modules/updates.nix
         ./modules/operations.nix
@@ -285,6 +286,113 @@ in
       assert deployment.services == [ "home-assistant" ];
       assert plan.hosts.example.services == deployment.services;
       pkgs.runCommand "homelab-service-assignments-check" { } ''
+        touch "$out"
+      '';
+    host-runners =
+      let
+        lib = pkgs.lib;
+        book = self.darwinConfigurations.homelab-macbook.config;
+        runners = book.homelab.hostRunners;
+        account = book.users.users._hostrunner;
+        userSecrets = lib.filterAttrs (
+          _: secret: secret.owner == "_hostrunner" || secret.group == "_hostrunner"
+        ) book.sops.secrets;
+        runnersFileSecrets = lib.filterAttrs (
+          _: secret: secret.sopsFile == runners.secretsFile
+        ) book.sops.secrets;
+        names = [
+          "homelab-macbook-vov-1"
+          "homelab-macbook-vov-2"
+        ];
+        plist =
+          name:
+          pkgs.writeText "homelab-host-runner-${name}.plist"
+            book.environment.launchDaemons."org.nixos.homelab-host-runner-${name}.plist".text;
+        start = name: book.launchd.daemons."homelab-host-runner-${name}".command;
+        register = lib.findFirst (
+          package: (package.name or "") == "homelab-host-runners-register"
+        ) (throw "homelab-host-runners-register is not installed") book.environment.systemPackages;
+        prune = book.system.build.hostRunnerPrune;
+      in
+      assert account.uid == 453 && account.gid == 453 && account.isHidden;
+      assert account.home == "/var/lib/_hostrunner" && account.shell == "/usr/bin/false";
+      assert builtins.elem "_hostrunner" book.users.knownUsers;
+      assert lib.hasInfix "_hostrunner must not be an administrator"
+        book.system.activationScripts.preActivation.text;
+      # The runner user reads only the build-input download key: never an age
+      # identity, a GitHub key or a release credential. The runners' secrets file
+      # holds nothing else.
+      assert builtins.attrNames userSecrets == [ "host-runner-file-build-inputs-r2-read" ];
+      assert builtins.attrNames runnersFileSecrets == [ "host-runner-file-build-inputs-r2-read" ];
+      assert userSecrets.host-runner-file-build-inputs-r2-read.mode == "0400";
+      assert runners.repository == "Virtual-Outfit-Vault/vov" && runners.labels == [ "vov-macos" ];
+      assert
+        lib.mapAttrs (_: runner: runner.environment) runners.runners == {
+          homelab-macbook-vov-1.VOV_SLOT = "1";
+          homelab-macbook-vov-2.VOV_SLOT = "2";
+        };
+      assert runners.secretFiles == { BUILD_INPUTS_R2_READ_CREDENTIALS_FILE = "build-inputs-r2-read"; };
+      assert book.homelab.runners.tart.maxMacOSGuests == 1;
+      assert !(book.homelab.runners.repositories ? "Virtual-Outfit-Vault/vov");
+      pkgs.runCommand "homelab-host-runners-check" { } ''
+        for plist in ${lib.concatMapStringsSep " " plist names}; do
+          /usr/bin/plutil -lint "$plist"
+          if /usr/bin/plutil -extract UserName raw -o - "$plist" >/dev/null 2>&1; then
+            echo "$plist: the root wrapper drops to _hostrunner itself" >&2
+            exit 1
+          fi
+          test "$(/usr/bin/plutil -extract KeepAlive raw -o - "$plist")" = true
+          test "$(/usr/bin/plutil -extract ThrottleInterval raw -o - "$plist")" = 30
+          /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$plist" | /usr/bin/grep -q '^/bin/wait4path /nix/store && exec '
+        done
+
+        # Root acts only on paths the runner user cannot change: nothing root
+        # runs names that user's home, except to hand it over as HOME.
+        for start in ${lib.concatMapStringsSep " " start names}; do
+          test "$(/usr/bin/grep -c /var/lib/_hostrunner "$start")" = 1
+          /usr/bin/grep -q 'HOME=/var/lib/_hostrunner ' "$start"
+          common="$(/usr/bin/grep -o '/nix/store/[^ ]*-homelab-host-runners-common.sh' "$start")"
+          if /usr/bin/grep -q /var/lib/_hostrunner "$common"; then exit 1; fi
+        done
+        if /usr/bin/grep -q /var/lib/_hostrunner ${register}/bin/homelab-host-runners-register; then exit 1; fi
+        /usr/bin/grep -q 'RUNNER_ALLOW_RUNASROOT=1' ${register}/bin/homelab-host-runners-register
+        /usr/bin/grep -q -- '--disableupdate --no-default-labels' ${register}/bin/homelab-host-runners-register
+
+        # Pruning drops old runner logs and old cache entries no checkout
+        # names, and keeps everything else.
+        keep=$(printf 'a%.0s' {1..64}) drop=$(printf 'b%.0s' {1..64}) fresh=$(printf 'c%.0s' {1..64})
+        diag="$PWD/diag" runners="$PWD/runners" cache="$PWD/cache"
+        mkdir -p "$diag" "$runners/vov-1/work/vov/vov" "$cache/placed"
+        printf 'sha256 = "%s"\n' "$keep" >"$runners/vov-1/work/vov/vov/build-inputs.toml"
+        touch "$diag/new.log" "$cache/placed/new" "$cache/.lock" "$cache/notes"
+        touch -t 202001010000 "$diag/old.log" "$cache/placed/old"
+        for hash in "$keep" "$drop" "$fresh"; do
+          mkdir "$cache/$hash"
+          touch "$cache/$hash/model" "$cache/$hash.stamp"
+        done
+        touch -t 202001010000 "$cache/$keep" "$cache/$keep.stamp" "$cache/$drop" "$cache/$drop.stamp" "$cache/notes"
+        ${prune} "$diag" "$runners" "$cache"
+        test -e "$diag/new.log"
+        test ! -e "$diag/old.log"
+        test -d "$cache/$keep"
+        test -e "$cache/$keep.stamp"
+        test ! -e "$cache/$drop"
+        test ! -e "$cache/$drop.stamp"
+        test -d "$cache/$fresh"
+        test -e "$cache/$fresh.stamp"
+        test -e "$cache/placed/new"
+        test ! -e "$cache/placed/old"
+        test -e "$cache/.lock"
+        test -e "$cache/notes"
+
+        # A fetch holding the cache's lock means nothing in the cache is pruned.
+        mkdir "$cache/$drop"
+        touch -t 202001010000 "$cache/$drop"
+        if /usr/bin/lockf -k "$cache/.lock" ${prune} "$diag" "$runners" "$cache"; then
+          echo "pruned while the cache was locked" >&2
+          exit 1
+        fi
+        test -d "$cache/$drop"
         touch "$out"
       '';
     management-client = self.packages.${system}.homelab;

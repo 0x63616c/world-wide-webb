@@ -41,10 +41,11 @@
   homelab.updates.stateful.enable = true;
   homelab.runners = {
     enable = true;
-    maxConcurrentJobs = 4;
-    cpuBudget = 12;
-    memoryBudgetMiB = 24576;
-    tart.maxMacOSGuests = 2;
+    # One macOS guest and half the budget: the host runners below take the rest.
+    maxConcurrentJobs = 3;
+    cpuBudget = 6;
+    memoryBudgetMiB = 12288;
+    tart.maxMacOSGuests = 1;
     linux = {
       enable = true;
       image = "ghcr.io/0x63616c/homelab-linux-runner@sha256:3c7defd1a13e63560c36523dbdbe25a3ef11e1f264390447c27d5c474e7ca6a2";
@@ -61,15 +62,6 @@
       runnerGroupId = 1;
       trustApproved = true;
     };
-    # Temporary: vov's check job uses this pool until vov moves to hosted runners.
-    # Routing audit passed at Virtual-Outfit-Vault/vov f4213cb (docs/linux-runners.md).
-    # Trust approved by Calum on 2026-11-13.
-    repositories."Virtual-Outfit-Vault/vov" = {
-      repositoryId = 1457346085;
-      installationId = 181800391;
-      runnerGroupId = 1;
-      trustApproved = true;
-    };
     # Xcode 27.2 candidate; promote only after the held-pool runtime canary.
     image = "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:f8315a2f627daf64ab2c4e11d29a4d267953902a16151ee28fcdd7185927c317";
     cpu = 4;
@@ -77,6 +69,19 @@
     # Measured after caching the image: 171 GiB free on this test host.
     admissionFreeBytes = 150323855360; # 140 GiB
     emergencyFreeBytes = 85899345920; # 80 GiB
+  };
+  # vov's iOS check (TCKT-355): two persistent runners on the host itself, as the
+  # non-admin _hostrunner, each with its own fixed dev slot so their Simulators
+  # and ports never meet. Registered once by hand, so no GitHub credential is on
+  # the host; they hold no release secret (docs/host-runners.md).
+  homelab.hostRunners = {
+    enable = true;
+    repository = "Virtual-Outfit-Vault/vov";
+    labels = [ "vov-macos" ];
+    runners."homelab-macbook-vov-1".environment.VOV_SLOT = "1";
+    runners."homelab-macbook-vov-2".environment.VOV_SLOT = "2";
+    secretFiles.BUILD_INPUTS_R2_READ_CREDENTIALS_FILE = "build-inputs-r2-read";
+    secretsFile = ../secrets/homelab-macbook-host-runners.sops.yaml;
   };
   homelab.monitoring.agent = {
     enable = true;
