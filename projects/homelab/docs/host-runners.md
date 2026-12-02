@@ -47,17 +47,23 @@ Simulator service needs. A runner that is not registered, or whose repository,
 name or labels changed since, waits and logs that it needs registering.
 
 Register them as root with a registration token from someone who administers
-vov. A token lasts an hour and registers both:
+vov. A token lasts an hour and registers both. Mint one anywhere `gh` is signed
+in:
 
 ```sh
-gh api -X POST repos/Virtual-Outfit-Vault/vov/actions/runners/registration-token --jq .token \
-  | ssh -t homelab-macbook sudo /run/current-system/sw/bin/homelab-host-runners-register
+gh api -X POST repos/Virtual-Outfit-Vault/vov/actions/runners/registration-token --jq .token
 ```
 
-Run on the MacBook itself, `sudo /run/current-system/sw/bin/homelab-host-runners-register`
-asks for the token instead. With no arguments it registers every runner that
-isn't registered; naming runners registers those again (`--replace`), for
-example after GitHub removed one that was offline for 14 days. `config.sh` runs
+then, on the MacBook, paste it at the hidden prompt of:
+
+```sh
+sudo /run/current-system/sw/bin/homelab-host-runners-register
+```
+
+It also reads the token from stdin when that isn't a terminal. With no
+arguments it registers every runner that isn't registered; naming runners
+registers those again (`--replace`), for example after GitHub removed one that
+was offline for 14 days. `config.sh` runs
 as root in a root-only copy of the program, and only the registration it writes
 is moved into the runner's directory.
 
