@@ -29,8 +29,18 @@ Tart guest would need all three in a pinned image; the host already has them.
   file whose path the jobs get as `BUILD_INPUTS_R2_READ_CREDENTIALS_FILE`, so the
   key itself is never in a job's environment or log. No signing identity, App
   Store Connect key, sops identity or deploy credential is present. The
-  `host-runners` flake check fails if another secret becomes readable by this
-  user, or if the runners' secrets file holds anything else.
+  `host-runners` flake check fails if another declared secret becomes readable
+  by this user (owned by it or its group, or readable by any group or everyone
+  through its mode alone), or if the runners' secrets file holds any key but the
+  declared files.
+- Jobs share the MacBook's network. Unlike the Tart guests, which reach the
+  network only through Softnet, a job can reach the tailnet as far as the
+  MacBook's Tailscale ACL allows (the Mac mini's services, Control Center, Home
+  Assistant), the home LAN, and anything listening on the MacBook's localhost,
+  such as the `coding` account's dev servers. Nothing blocks this yet. The
+  recommended next step is a `pf` rule for `user _hostrunner` and a narrower
+  Tailscale ACL for the MacBook, applied with someone at the machine: a wrong
+  rule can cut the host off.
 - The runners are persistent and share the user, so a job's files stay for the
   next one (vov relies on this for warm build caches), and a job can read the
   runners' credentials and change what later jobs, including `main`'s, start
@@ -77,9 +87,12 @@ sending jobs to an older runner.
 
 ## Disk
 
-Before each start the runner prunes, as `_hostrunner`, its logs older than 14
-days and vov's build-input cache (`~/.cache/vov/build-inputs`) entries untouched
-for 30 days that no runner's checkout names, under that cache's lock. The work
+A launchd daemon, `org.nixos.homelab-host-runners-prune`, runs daily and at
+load as `_hostrunner` (launchd drops to that user; root runs nothing). It prunes
+every runner's logs older than 14 days and vov's build-input cache
+(`~/.cache/vov/build-inputs`) entries untouched for 30 days that no runner's
+checkout names, under that cache's lock; while a fetch holds the lock it leaves
+the cache for the next day. It never touches the checkouts or build output. The work
 directories (checkouts, Rust and Xcode build output, about 10 GiB each) and vov's
 Nix dev shell count against the Tart controller's 140 GiB admission reserve;
 watch free space after the first weeks.
@@ -87,7 +100,7 @@ watch free space after the first weeks.
 ## Operations
 
 - Logs: `log show --last 1h --predicate 'senderImagePath CONTAINS "logger"' | grep homelab-host-runner`
-  for the daemons; each runner's own `_diag` under its directory.
+  for the daemons, pruning included; each runner's own `_diag` under its directory.
 - Online check: `gh api repos/Virtual-Outfit-Vault/vov/actions/runners`.
 - To retire them, set `homelab.hostRunners.enable = false` and delete the
   registrations from the repository's runner settings.
