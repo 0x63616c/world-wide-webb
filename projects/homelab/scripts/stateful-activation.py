@@ -50,10 +50,13 @@ PENPOT_CONTAINERS = {
 }
 PENPOT_VOLUMES = ("penpot_assets", "penpot_postgres", "penpot_valkey")
 NIX_ENV = "/nix/var/nix/profiles/default/bin/nix-env"
+ACTIVATE_TIMEOUT = 1800
 # activate's preActivation waits up to 7800 s for the runner controller to drain
-# (modules/runners.nix). Outlasting it lets that wait end on its own terms and
-# release its hold, instead of being killed with the hold left behind.
-ACTIVATE_TIMEOUT = 10800
+# when it is loaded (modules/runners.nix). Outlasting it lets that wait end on
+# its own terms and release its hold, instead of being killed with it in place.
+# Hosts without the controller keep the shorter bound.
+RUNNER_LABEL = "system/org.nixos.homelab-runner"
+DRAINING_ACTIVATE_TIMEOUT = 10800
 # A plan with none of these touches no service, so its activation can be retried.
 SERVICE_WORK = ("backup", "retire", "reconcile", "health")
 
@@ -186,6 +189,17 @@ def ensure_ha_launchers():
             )
 
 
+def activate_timeout():
+    """The bound for activate: long only where it will drain the runner controller."""
+    loaded = subprocess.run(
+        ["/bin/launchctl", "print", RUNNER_LABEL],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+    )
+    return DRAINING_ACTIVATE_TIMEOUT if loaded.returncode == 0 else ACTIVATE_TIMEOUT
+
+
 def activate(candidate, previous, fd, token, log):
     # launchd restart alone leaves an already-running Colima guest connected to
     # the old vmnet backend. Quiesce it under the transaction lock before switch.
@@ -209,10 +223,11 @@ def activate(candidate, previous, fd, token, log):
     interpreter = (candidate / "activate").read_text().splitlines()[0].split()[-1]
     if not interpreter.startswith("/nix/store/") or not interpreter.endswith("/bin/bash"):
         raise ValueError("Unexpected activation interpreter")
+    timeout = activate_timeout()
     run(set_profile(candidate), env, log, timeout=180)
     try:
         run([str(candidate / "activate-user")], env, log)
-        run([interpreter, str(candidate / "activate")], env, log, timeout=ACTIVATE_TIMEOUT)
+        run([interpreter, str(candidate / "activate")], env, log, timeout=timeout)
     except BaseException:
         # activate switches /run/current-system as its last step. Until then the
         # host still runs the previous generation, and booting must keep it.

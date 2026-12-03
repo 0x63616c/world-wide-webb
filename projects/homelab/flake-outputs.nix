@@ -538,6 +538,16 @@ in
       assert position accountsCheck < position trap;
       assert position trap < position "' drain --state-directory";
       assert position trap < position "' hold --state-directory";
+      # Each hold and release names this activation's token file, so a release
+      # leaves alone a hold another activation took over.
+      assert
+        let
+          calls = builtins.filter (
+            line: builtins.match ".*/bin/homelab-runner' (release|drain|hold) .*" line != null
+          ) (lib.splitString "\n" script);
+        in
+        builtins.length calls == 4
+        && builtins.all (lib.hasInfix ''--token-file "$homelab_runner_hold_token"'') calls;
       assert lib.hasInfix "homelab_runner_release_hold" book.system.activationScripts.postActivation.text;
       pkgs.runCommand "homelab-activation-recovery-check" { } ''
         stubs=$TMPDIR/stubs

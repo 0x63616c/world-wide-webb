@@ -433,6 +433,7 @@ class StatefulActivationTests(unittest.TestCase):
         with (
             patch.object(activation, "run", side_effect=run),
             patch.object(activation, "CURRENT", current),
+            patch.object(activation, "activate_timeout", return_value=activation.ACTIVATE_TIMEOUT),
         ):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 activation.activate(self.new, self.old, 7, "transaction", log)
@@ -451,15 +452,29 @@ class StatefulActivationTests(unittest.TestCase):
         self.assertNotIn(activation.set_profile(self.old), [command for command, _ in commands])
         self.assertEqual(log, "")
 
-    def test_activate_outlasts_the_runner_drain_it_contains(self):
+    def test_activate_outlasts_the_runner_drain_only_where_the_controller_is_loaded(self):
         runners = (Path(__file__).parents[1] / "modules/runners.nix").read_text()
         drains = [int(seconds) for seconds in re.findall(r"--timeout-seconds (\d+)", runners)]
         self.assertTrue(drains)
-        self.assertGreater(activation.ACTIVATE_TIMEOUT, max(drains) + 600)
+        self.assertIn(f"if /bin/launchctl print {activation.RUNNER_LABEL} ", runners)
+        self.assertGreater(activation.DRAINING_ACTIVATE_TIMEOUT, max(drains) + 600)
+        self.assertEqual(activation.ACTIVATE_TIMEOUT, 1800)
         (self.new / "activate").write_text("#!/usr/bin/env -i /nix/store/fixture/bin/bash\n")
-        with patch.object(activation, "run") as run:
-            activation.activate(self.new, self.old, 7, "transaction", io.StringIO())
-        self.assertEqual(run.call_args_list[-1].kwargs["timeout"], activation.ACTIVATE_TIMEOUT)
+        for host, status, timeout in (
+            ("the MacBook, whose controller is loaded", 0, activation.DRAINING_ACTIVATE_TIMEOUT),
+            ("the Mini, which has no controller", 113, activation.ACTIVATE_TIMEOUT),
+        ):
+            with self.subTest(host=host):
+                with (
+                    patch.object(
+                        activation.subprocess, "run", return_value=subprocess.CompletedProcess([], status)
+                    ) as launchctl,
+                    patch.object(activation, "run") as run,
+                ):
+                    activation.activate(self.new, self.old, 7, "transaction", io.StringIO())
+                launchctl.assert_called_once()
+                self.assertEqual(launchctl.call_args.args[0], ["/bin/launchctl", "print", activation.RUNNER_LABEL])
+                self.assertEqual(run.call_args_list[-1].kwargs["timeout"], timeout)
 
     def failed_activation(self, plan, current_system, boot_system, phase="activation"):
         root = self.root / "operations"

@@ -71,11 +71,15 @@ one; it restores the profile first if an activation killed outright left it on t
 candidate, and archives the journal as `transaction-failed-ID`. Any other
 activation or reconcile failure is kept for inspection, as before.
 
-Activation drains the Tart runner controller for at most 7800 s, inside a 3 h
-activation timeout. Its hold is released when activation stops for any reason
-(an EXIT trap), so a refused drain or a later failure never leaves admission held.
-An activation killed outright cannot run the trap; the next drain replaces the hold
-it left. The controller's idle answer needs its VM inventory, not GitHub's runner
+Activation drains the Tart runner controller for at most 7800 s. Where the
+controller is loaded (the MacBook) activation gets 3 h, so the drain ends on its
+own terms; elsewhere (the Mini) it keeps 30 min. Its hold is released when
+activation stops for any reason (an EXIT trap), so a refused drain or a later
+failure never leaves admission held. The trap releases only the hold its own
+activation took, by the token it wrote to a temporary file: if a second
+activation (a manual `darwin-rebuild switch` outside the operation lock) took
+the hold over, the first one's exit leaves it in place. An activation killed
+outright cannot run the trap; the next drain replaces the hold it left. The controller's idle answer needs its VM inventory, not GitHub's runner
 list: a GitHub outage or a removed App installation blocks new jobs, not updates.
 
 macOS creates accounts only from a desktop session or a process with Full Disk
