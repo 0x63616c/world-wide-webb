@@ -14,7 +14,7 @@ Tart guest would need all three in a pinned image; the host already has them.
   `/var/lib/_hostrunner`. It cannot read the host's age key, the Tart
   controller's App key or its keychain password, or another account's files.
 - Root never acts on a path that user can change. Each runner lives in
-  `/var/lib/homelab-host-runners/<name>`, owned by root: the runner program
+  `/private/var/lib/homelab-host-runners/<name>`, owned by root: the runner program
   (a copy of the pinned release, replaced only by root), its registration
   (`.runner`, `.credentials`, `.credentials_rsaparams`, root-owned and only
   readable by the user) and `registration`, root's record of what it was
@@ -76,6 +76,14 @@ registers those again (`--replace`), for example after GitHub removed one that
 was offline for 14 days. `config.sh` runs
 as root in a root-only copy of the program, and only the registration it writes
 is moved into the runner's directory.
+
+The runners' directory is the real `/private/var` path, not the `/var` symlink.
+actions/checkout gives git its token through an `includeIf` on the checkout's
+`gitdir`, written from the work folder's path; git matches it against the real
+path, so under `/var` the token is never used and the fetch fails asking for a
+username. Each start points an older registration's work folder
+(`workFolder` in `.runner`) at the real path, so no runner needs registering
+again.
 
 Each runner has a fixed `VOV_SLOT` (1 and 2), so the two jobs use different vov
 dev slots: their own Simulator devices and ports.

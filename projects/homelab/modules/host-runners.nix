@@ -17,7 +17,29 @@ let
   user = "_hostrunner";
   uid = 453;
   home = "/var/lib/${user}";
-  stateDirectory = "/var/lib/homelab-host-runners";
+  # The real path: /var is a symlink to /private/var. actions/checkout hands git
+  # its token through an includeIf on the checkout's gitdir, written from this
+  # path; git compares it with the real gitdir, so a /var path never matches.
+  stateDirectory = "/private/var/lib/homelab-host-runners";
+  # Points a registration's work folder at the runner's work directory, keeping
+  # the file's owner and mode. Registrations made under /var keep working.
+  placeWorkFolder = pkgs.writeText "homelab-host-runner-work-folder.py" ''
+    import json, os, sys, tempfile
+
+    path, work = sys.argv[1:]
+    with open(path, encoding="utf-8-sig") as source:
+        settings = json.load(source)
+    if settings.get("workFolder") != work:
+        settings["workFolder"] = work
+        info = os.stat(path)
+        descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+        with os.fdopen(descriptor, "w") as target:
+            json.dump(settings, target, indent=2)
+        os.chown(temporary, info.st_uid, info.st_gid)
+        os.chmod(temporary, info.st_mode & 0o7777)
+        os.replace(temporary, path)
+        print(f"work folder is {work}")
+  '';
   path = lib.concatStringsSep ":" [
     "/run/current-system/sw/bin"
     "/nix/var/nix/profiles/default/bin"
@@ -70,6 +92,9 @@ let
           /usr/bin/install -d -m 0700 -o ${user} -g ${user} "$dir/$owned"
         fi
       done
+      if [ -s "$dir/.runner" ]; then
+        ${pkgs.python3}/bin/python3 ${placeWorkFolder} "$dir/.runner" "$dir/work"
+      fi
     }
   '';
 
@@ -347,5 +372,6 @@ in
         homelab-host-runners-prune = pruneDaemon;
       };
     system.build.hostRunnerPrune = prune;
+    system.build.hostRunnerWorkFolder = placeWorkFolder;
   };
 }

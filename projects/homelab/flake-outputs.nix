@@ -340,6 +340,7 @@ in
           package: (package.name or "") == "homelab-host-runners-register"
         ) (throw "homelab-host-runners-register is not installed") book.environment.systemPackages;
         prune = book.system.build.hostRunnerPrune;
+        workFolder = book.system.build.hostRunnerWorkFolder;
         prunePlist =
           pkgs.writeText "homelab-host-runners-prune.plist"
             book.environment.launchDaemons."org.nixos.homelab-host-runners-prune.plist".text;
@@ -412,6 +413,34 @@ in
           if /usr/bin/grep -q /var/lib/_hostrunner "$common"; then exit 1; fi
         done
         if /usr/bin/grep -q /var/lib/_hostrunner ${register}/bin/homelab-host-runners-register; then exit 1; fi
+
+        # The runners live under the real /private/var, never the /var symlink:
+        # checkout's token reaches git through an includeIf on the gitdir, and
+        # git matches it against the real path.
+        for start in ${lib.concatMapStringsSep " " start names}; do
+          common="$(/usr/bin/grep -o '/nix/store/[^ ]*-homelab-host-runners-common.sh' "$start")"
+          /usr/bin/grep -qx 'state=/private/var/lib/homelab-host-runners' "$common"
+          pruned="$(/usr/bin/grep -o '/nix/store/[^ <]*-homelab-host-runners-prune-logged' ${prunePlist})"
+          for script in "$start" "$common" ${register}/bin/homelab-host-runners-register "$pruned"; do
+            if /usr/bin/sed 's#/private/var/lib/homelab-host-runners##g' "$script" | /usr/bin/grep -q /var/lib/homelab-host-runners; then
+              echo "$script names the runners' directory through the /var symlink" >&2
+              exit 1
+            fi
+          done
+        done
+
+        # A registration made under /var is pointed at the real work directory,
+        # keeping its other settings, owner and mode; a current one is left alone.
+        mkdir registered
+        printf '\xef\xbb\xbf{"agentName":"vov-1","workFolder":"/var/lib/homelab-host-runners/vov-1/work"}' >registered/.runner
+        chmod 0440 registered/.runner
+        ${pkgs.python3}/bin/python3 ${workFolder} registered/.runner "$PWD/registered/work" >placed.out
+        /usr/bin/grep -q 'work folder is' placed.out
+        ${pkgs.jq}/bin/jq -e --arg work "$PWD/registered/work" \
+          '.workFolder == $work and .agentName == "vov-1"' registered/.runner
+        test "$(/usr/bin/stat -f %Lp registered/.runner)" = 440
+        ${pkgs.python3}/bin/python3 ${workFolder} registered/.runner "$PWD/registered/work" >unchanged.out
+        test ! -s unchanged.out
 
         # The runners' secrets file holds only the declared files' keys, so
         # nothing undeclared rides along in it.
