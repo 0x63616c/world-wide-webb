@@ -65,6 +65,20 @@ impl Gate {
         Ok(request)
     }
 
+    /// Activation pre-hook. Activations run one at a time and each releases its hold
+    /// when it stops, so a hold found here was left by one that was killed: replace it
+    /// rather than refuse every later activation. Returns the new hold and the stale one.
+    pub fn replace_hold(&self) -> Result<(HoldRequest, Option<HoldRequest>), GateError> {
+        match self.request_hold() {
+            Err(GateError::AlreadyHeld) => {
+                let stale = self.read_hold()?.ok_or(GateError::HoldChanged)?;
+                self.release(&stale)?;
+                Ok((self.request_hold()?, Some(stale)))
+            }
+            result => result.map(|request| (request, None)),
+        }
+    }
+
     /// Any parse/permission/I/O error MUST suppress admission just like a hold.
     pub fn read_hold(&self) -> Result<Option<HoldRequest>, GateError> {
         if !check_optional_directory(&self.control_dir, 0o755)? {
@@ -78,7 +92,8 @@ impl Gate {
     }
 
     /// Call only after observing the hold and applying it to the scheduling decision.
-    /// `idle` means the durable journal has no attempt and owned inventory is absent.
+    /// `idle` means the durable journal has no attempt and no VM it could own exists.
+    /// GitHub's runner list does not count: a registration without a VM runs nothing.
     pub fn acknowledge(&self, request: &HoldRequest, idle: bool) -> Result<(), GateError> {
         self.require_hold(request)?;
         create_directory(&self.status_dir, 0o700)?;
@@ -397,6 +412,29 @@ mod tests {
         assert!(matches!(gate.read_hold(), Err(GateError::Permissions)));
         fs::set_permissions(&gate.control_dir, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(matches!(gate.read_hold(), Err(GateError::Permissions)));
+    }
+    #[test]
+    fn replacing_a_stale_hold_issues_a_new_token_its_old_ack_cannot_satisfy() {
+        let (_root, gate) = fixture();
+        let (first, stale) = gate.replace_hold().unwrap();
+        assert_eq!(stale, None);
+        gate.acknowledge(&first, true).unwrap();
+        let (second, stale) = gate.replace_hold().unwrap();
+        assert_eq!(stale, Some(first.clone()));
+        assert_ne!(second, first);
+        assert_eq!(gate.read_hold().unwrap(), Some(second.clone()));
+        assert_eq!(gate.read_ack(&second).unwrap(), None);
+        assert!(matches!(gate.release(&first), Err(GateError::HoldChanged)));
+        gate.release(&second).unwrap();
+        assert_eq!(gate.read_hold().unwrap(), None);
+    }
+    #[test]
+    fn an_unreadable_hold_is_never_replaced() {
+        let (_root, gate) = fixture();
+        gate.request_hold().unwrap();
+        fs::write(gate.control_dir.join(REQUEST), "{bad").unwrap();
+        assert!(matches!(gate.replace_hold(), Err(GateError::Invalid)));
+        assert!(gate.control_dir.join(REQUEST).exists());
     }
     #[tokio::test]
     async fn timeout_retains_hold_and_idle_ack_completes_wait() {

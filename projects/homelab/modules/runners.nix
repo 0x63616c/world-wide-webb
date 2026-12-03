@@ -173,19 +173,30 @@ in
     {
       # This applies even when removing the runner service in the new generation.
       # Replacing launchd jobs before idle would interrupt a running build.
+      # Activation can stop anywhere after taking the hold (a refused drain, a
+      # missing account); the trap releases it so the running controller admits
+      # jobs again. The drain replaces a hold an activation killed outright left.
+      # The hold's token goes to a file of this activation's own, and release
+      # removes only that hold, never one a later activation took over.
       system.activationScripts.preActivation.text = lib.mkBefore ''
+        homelab_runner_hold_token=$(/usr/bin/mktemp -t homelab-runner-hold)
+        homelab_runner_release_hold() {
+          if [ -s "$homelab_runner_hold_token" ]; then
+            '${package}/bin/homelab-runner' release --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --token-file "$homelab_runner_hold_token"
+          fi
+          /bin/rm -f "$homelab_runner_hold_token"
+        }
+        trap homelab_runner_release_hold EXIT
         if /bin/launchctl print system/org.nixos.homelab-runner >/dev/null 2>&1; then
-          '${package}/bin/homelab-runner' drain --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --timeout-seconds 7800
+          '${package}/bin/homelab-runner' drain --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --token-file "$homelab_runner_hold_token" --timeout-seconds 7800
         elif [ -e '${stateDirectory}/journal.json' ]; then
-          '${package}/bin/homelab-runner' drain --offline --state-directory '${stateDirectory}' --control-directory '${controlDirectory}'
+          '${package}/bin/homelab-runner' drain --offline --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --token-file "$homelab_runner_hold_token"
         elif ${lib.boolToString cfg.enable}; then
-          '${package}/bin/homelab-runner' hold --state-directory '${stateDirectory}' --control-directory '${controlDirectory}'
+          '${package}/bin/homelab-runner' hold --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --token-file "$homelab_runner_hold_token"
         fi
       '';
       system.activationScripts.postActivation.text = lib.mkAfter ''
-        if [ -e '${controlDirectory}/hold.json' ]; then
-          '${package}/bin/homelab-runner' release --state-directory '${stateDirectory}' --control-directory '${controlDirectory}'
-        fi
+        homelab_runner_release_hold
       '';
       assertions = [
         {

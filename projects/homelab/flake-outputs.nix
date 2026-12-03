@@ -578,6 +578,78 @@ in
         test "$(/usr/bin/plutil -extract StandardErrorPath raw -o - '${plist}')" = /dev/null
         touch "$out"
       '';
+    activation-recovery =
+      let
+        lib = pkgs.lib;
+        book = self.darwinConfigurations.homelab-macbook.config;
+        script = book.system.activationScripts.script.text;
+        accountsCheck = "${book.system.build.homelabAccountsCheck}";
+        trap = "trap homelab_runner_release_hold EXIT";
+        position =
+          needle:
+          builtins.stringLength (
+            builtins.head (
+              lib.splitString (builtins.unsafeDiscardStringContext needle) (
+                builtins.unsafeDiscardStringContext script
+              )
+            )
+          );
+      in
+      # One EXIT trap: a second would silently replace the hold release.
+      assert
+        builtins.filter (line: builtins.match "[[:space:]]*trap .*" line != null) (
+          lib.splitString "\n" script
+        ) == [ trap ];
+      assert position accountsCheck < position trap;
+      assert position trap < position "' drain --state-directory";
+      assert position trap < position "' hold --state-directory";
+      # Each hold and release names this activation's token file, so a release
+      # leaves alone a hold another activation took over.
+      assert
+        let
+          calls = builtins.filter (
+            line: builtins.match ".*/bin/homelab-runner' (release|drain|hold) .*" line != null
+          ) (lib.splitString "\n" script);
+        in
+        builtins.length calls == 4
+        && builtins.all (lib.hasInfix ''--token-file "$homelab_runner_hold_token"'') calls;
+      assert lib.hasInfix "homelab_runner_release_hold" book.system.activationScripts.postActivation.text;
+      pkgs.runCommand "homelab-activation-recovery-check" { } ''
+        stubs=$TMPDIR/stubs
+        mkdir "$stubs"
+        cat > "$stubs/id" <<'EOF'
+        #!/bin/sh
+        [ "$2" != "$MISSING" ]
+        EOF
+        cat > "$stubs/launchctl" <<'EOF'
+        #!/bin/sh
+        echo "$SESSION"
+        EOF
+        cat > "$stubs/dscl" <<'EOF'
+        #!/bin/sh
+        case "$2" in
+          -read) echo "NFSHomeDirectory: /var/empty" ;;
+          -change) [ "$FULL_DISK_ACCESS" = yes ] ;;
+        esac
+        EOF
+        chmod +x "$stubs"/*
+        run() {
+          env -i PATH="$stubs:/bin" MISSING="$1" SESSION="$2" FULL_DISK_ACCESS="$3" \
+            '${accountsCheck}' 2> "$TMPDIR/stderr"
+        }
+        run none Background no
+        run _hostrunner Aqua no
+        run _hostrunner Background yes
+        if run _hostrunner Background no; then
+          echo "a missing account without Full Disk Access passed" >&2
+          exit 1
+        fi
+        grep -qF 'missing account(s): _hostrunner.' "$TMPDIR/stderr"
+        grep -qxF '  sudo sysadminctl -addUser _hostrunner -UID 453 -GID 453 -home /var/lib/_hostrunner -shell /usr/bin/false' "$TMPDIR/stderr"
+        grep -qxF '  sudo createhomedir -cu _hostrunner' "$TMPDIR/stderr"
+        ! grep -qF _runner "$TMPDIR/stderr"
+        touch "$out"
+      '';
     macbook = self.darwinConfigurations.homelab-macbook.system;
     mac-mini = self.darwinConfigurations.homelab-mac-mini.system;
     # Compile dormant service paths without enabling them on either host.

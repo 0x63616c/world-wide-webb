@@ -49,6 +49,20 @@ Tart guest would need all three in a pinned image; the host already has them.
 
 ## Registration
 
+The `_hostrunner` account must exist first. Comin cannot create an account (macOS
+allows that only from a desktop session or with Full Disk Access), so the update that
+adds it stops and prints the commands; on homelab-macbook they are:
+
+```sh
+sudo dscl . -create /Groups/_hostrunner PrimaryGroupID 453
+sudo sysadminctl -addUser _hostrunner -UID 453 -GID 453 -home /var/lib/_hostrunner -shell /usr/bin/false
+sudo dscl . -create /Users/_hostrunner IsHidden 1
+sudo createhomedir -cu _hostrunner
+```
+
+Run them once in Terminal on the Mac's desktop, then retry the update with
+`sudo launchctl kickstart -k system/org.nixos.comin` ([updates](updates.md#when-activation-fails)).
+
 Each runner is a root launchd daemon, `org.nixos.homelab-host-runner-<name>`. It
 copies the pinned runner release from [packages/runner.nix](../packages/runner.nix)
 into the runner's directory when the pin changes, then starts the runner as

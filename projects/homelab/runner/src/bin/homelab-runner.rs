@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use homelab_runner::{
-    gate::Gate,
+    gate::{Ack, Gate, GateError, HoldRequest},
     service::{self, RuntimeConfig},
     state::Journal,
 };
@@ -42,6 +42,9 @@ enum Command {
         /// Activation while the daemon is proven unloaded; require exclusive, idle journal.
         #[arg(long)]
         offline: bool,
+        /// Where this activation keeps the token of the hold it took, for release.
+        #[arg(long)]
+        token_file: PathBuf,
     },
     /// Initial installation only: establish a hold when no controller has been installed.
     Hold {
@@ -49,12 +52,19 @@ enum Command {
         state_directory: PathBuf,
         #[arg(long)]
         control_directory: PathBuf,
+        /// Where this activation keeps the token of the hold it took, for release.
+        #[arg(long)]
+        token_file: PathBuf,
     },
+    /// Release the hold this activation took; a hold another activation took stays.
     Release {
         #[arg(long)]
         state_directory: PathBuf,
         #[arg(long)]
         control_directory: PathBuf,
+        /// The token file drain or hold wrote; empty when this activation took no hold.
+        #[arg(long)]
+        token_file: PathBuf,
     },
     /// After draining and unloading the controller, write an idle v2 journal for rollback.
     DowngradeJournal {
@@ -151,6 +161,41 @@ fn verify_offline_idle_for_owner(
     }
     Ok(())
 }
+/// Takes the hold and records its token in `token_file`, so this activation's
+/// release can tell its own hold from one a later activation took over.
+fn take_hold(gate: &Gate, token_file: &Path) -> Result<HoldRequest, Box<dyn std::error::Error>> {
+    let (request, stale) = gate.replace_hold()?;
+    if stale.is_some() {
+        eprintln!("replaced an activation hold left by an activation that did not finish");
+    }
+    if let Err(error) = std::fs::write(token_file, &request.token) {
+        gate.release(&request)?;
+        return Err(error.into());
+    }
+    Ok(request)
+}
+/// Releases the hold whose token `token_file` holds. Returns false, leaving the
+/// hold in place, when this activation took none or another one has replaced it.
+fn release_own_hold(gate: &Gate, token_file: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    let token = match std::fs::read_to_string(token_file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    if token.is_empty() {
+        return Ok(false);
+    }
+    match gate.release(&HoldRequest { token }) {
+        Err(GateError::HoldChanged) => Ok(false),
+        result => result.map(|()| true).map_err(Into::into),
+    }
+}
+fn drain_timeout(ack: Option<Ack>, seconds: u64) -> String {
+    let state = match ack {
+        None => "never acknowledged the hold",
+        Some(_) => "still reports a job, its VM or an unowned VM",
+    };
+    format!("drain refused: after {seconds} s the runner controller {state}; activation refused")
+}
 fn main() {
     // Set once before starting worker threads or creating logs/credential-adjacent files.
     rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o077));
@@ -227,10 +272,11 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             control_directory,
             timeout_seconds,
             offline,
+            token_file,
         } => {
             root()?;
             let gate = Gate::new(control_directory, &state_directory);
-            let request = gate.request_hold()?;
+            let request = take_hold(&gate, &token_file)?;
             if offline {
                 verify_unloaded().await?;
                 verify_offline_idle(&state_directory)?;
@@ -239,28 +285,38 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return Ok(());
             }
-            gate.wait_until_idle(&request, Duration::from_secs(timeout_seconds))
-                .await?;
+            match gate
+                .wait_until_idle(&request, Duration::from_secs(timeout_seconds))
+                .await
+            {
+                Err(GateError::Timeout) => {
+                    return Err(drain_timeout(gate.read_ack(&request)?, timeout_seconds).into());
+                }
+                result => result?,
+            }
             println!("admission held; controller confirmed idle");
         }
         Command::Hold {
             state_directory,
             control_directory,
+            token_file,
         } => {
             root()?;
-            Gate::new(control_directory, state_directory).request_hold()?;
+            take_hold(&Gate::new(control_directory, state_directory), &token_file)?;
             println!("initial activation hold established");
         }
         Command::Release {
             state_directory,
             control_directory,
+            token_file,
         } => {
             root()?;
             let gate = Gate::new(control_directory, state_directory);
-            if let Some(request) = gate.read_hold()? {
-                gate.release(&request)?;
+            if release_own_hold(&gate, &token_file)? {
+                println!("activation hold released");
+            } else {
+                println!("this activation holds no activation hold; any hold stays in place");
             }
-            println!("activation hold released");
         }
         Command::DowngradeJournal { state_directory } => {
             root()?;
@@ -297,6 +353,43 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn an_activations_release_leaves_the_hold_a_later_activation_took_over() {
+        let root = tempfile::tempdir().unwrap();
+        let gate = Gate::new(root.path().join("control"), root.path().join("state"));
+        let (first, second) = (root.path().join("first"), root.path().join("second"));
+        let taken = take_hold(&gate, &first).unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), taken.token);
+        let taken_over = take_hold(&gate, &second).unwrap();
+        assert!(!release_own_hold(&gate, &first).unwrap());
+        assert_eq!(gate.read_hold().unwrap(), Some(taken_over));
+        assert!(release_own_hold(&gate, &second).unwrap());
+        assert_eq!(gate.read_hold().unwrap(), None);
+        assert!(!release_own_hold(&gate, &second).unwrap());
+    }
+    #[test]
+    fn an_activation_that_took_no_hold_releases_none() {
+        let root = tempfile::tempdir().unwrap();
+        let gate = Gate::new(root.path().join("control"), root.path().join("state"));
+        let held = take_hold(&gate, &root.path().join("holder")).unwrap();
+        let empty = root.path().join("empty");
+        std::fs::write(&empty, "").unwrap();
+        assert!(!release_own_hold(&gate, &empty).unwrap());
+        assert!(!release_own_hold(&gate, &root.path().join("absent")).unwrap());
+        assert_eq!(gate.read_hold().unwrap(), Some(held));
+    }
+    #[test]
+    fn drain_timeout_says_whether_the_controller_answered() {
+        assert!(
+            drain_timeout(None, 7800)
+                .contains("after 7800 s the runner controller never acknowledged")
+        );
+        let busy = Ack {
+            token: "a".repeat(32),
+            idle: false,
+        };
+        assert!(drain_timeout(Some(busy), 7800).contains("still reports"));
+    }
     #[test]
     fn offline_journal_inspection_requires_exclusive_idle_valid_state() {
         let root = tempfile::tempdir().unwrap();
