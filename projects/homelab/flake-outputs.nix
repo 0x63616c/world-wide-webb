@@ -25,6 +25,30 @@ let
     assert manifest.deployment.branch == "deploy/homelab";
     manifest.deployment;
   runnerTools = import ./packages/runner-tools.nix { inherit pkgs; };
+  # The secrets a user may read: its own, its group's, or one any group or
+  # everyone may read, whoever owns it.
+  readableBy =
+    let
+      reads =
+        digit:
+        builtins.elem digit [
+          "4"
+          "5"
+          "6"
+          "7"
+        ];
+      modeDigit = mode: fromEnd: builtins.substring (builtins.stringLength mode - fromEnd) 1 mode;
+    in
+    user: secrets:
+    builtins.attrNames (
+      nixpkgs.lib.filterAttrs (
+        _: secret:
+        secret.owner == user
+        || secret.group == user
+        || reads (modeDigit secret.mode 2)
+        || reads (modeDigit secret.mode 1)
+      ) secrets
+    );
   mkHost =
     name:
     darwin.lib.darwinSystem {
@@ -48,6 +72,7 @@ let
         ./modules/containers.nix
         ./modules/runners.nix
         ./modules/host-runners.nix
+        ./modules/release-runner.nix
         ./modules/homeassistant.nix
         ./modules/updates.nix
         ./modules/operations.nix
@@ -294,28 +319,6 @@ in
         book = self.darwinConfigurations.homelab-macbook.config;
         runners = book.homelab.hostRunners;
         account = book.users.users._hostrunner;
-        # A secret the runner user may read: its own, its group's, or one any
-        # group or everyone may read, whoever owns it.
-        reads =
-          digit:
-          builtins.elem digit [
-            "4"
-            "5"
-            "6"
-            "7"
-          ];
-        modeDigit = mode: fromEnd: builtins.substring (builtins.stringLength mode - fromEnd) 1 mode;
-        readableBy =
-          user: secrets:
-          builtins.attrNames (
-            lib.filterAttrs (
-              _: secret:
-              secret.owner == user
-              || secret.group == user
-              || reads (modeDigit secret.mode 2)
-              || reads (modeDigit secret.mode 1)
-            ) secrets
-          );
         userSecrets = lib.genAttrs (readableBy "_hostrunner" book.sops.secrets) (
           name: book.sops.secrets.${name}
         );
@@ -625,6 +628,168 @@ in
         touch "$PFSTUB/custom"
         if ${egress} load; then exit 1; fi
         test "$(/usr/bin/grep -cx -- "-q -f $PFSTUB/pf.conf" "$PFSTUB/calls")" = 1
+        touch "$out"
+      '';
+    release-runner =
+      let
+        lib = pkgs.lib;
+        book = self.darwinConfigurations.homelab-macbook.config;
+        release = book.homelab.releaseRunner;
+        account = book.users.users._vovrelease;
+        userSecrets = readableBy "_vovrelease" book.sops.secrets;
+        fileSecrets = lib.filterAttrs (_: secret: secret.sopsFile == release.secretsFile) book.sops.secrets;
+        secretKeys = builtins.toJSON (
+          lib.sort (a: b: a < b) (
+            map (name: "release-runner/files/${name}") (builtins.attrValues release.secretFiles)
+          )
+        );
+        plist =
+          pkgs.writeText "homelab-release-runner.plist"
+            book.environment.launchDaemons."org.nixos.homelab-release-runner.plist".text;
+        prunePlist =
+          pkgs.writeText "homelab-release-runner-prune.plist"
+            book.environment.launchDaemons."org.nixos.homelab-release-runner-prune.plist".text;
+        start = book.system.build.releaseRunnerStart;
+        register = lib.findFirst (
+          package: (package.name or "") == "homelab-release-runner-register"
+        ) (throw "homelab-release-runner-register is not installed") book.environment.systemPackages;
+        # security as far as the keychain script uses it: it records its
+        # arguments and, under -i, the one command it reads, and knows the
+        # keychain's password once it was made.
+        security = pkgs.writeShellScript "security-stub" ''
+          printf '%s\n' "$*" >>"$STUB/argv"
+          [ "$1" = -i ] || exit 0
+          command="$(cat)"
+          printf '%s\n' "$command" >>"$STUB/stdin"
+          keychain="$HOME/Library/Keychains/vov-release.keychain-db"
+          case "$command" in
+            "create-keychain -p "*) printf '%s\n' "$command" >"$keychain" ;;
+            "unlock-keychain -p "*) [ "unlock$(cut -c7- "$keychain")" = "$command" ] ;;
+            "set-key-partition-list "*) [ -e "$STUB/keys" ] ;;
+          esac
+        '';
+        hook = book.system.build.releaseRunnerJobStarted { inherit security; };
+        ageKey = book.sops.secrets.release-runner-file-vov-ios-build-age-key.path;
+      in
+      assert account.uid == 454 && account.gid == 454 && account.isHidden;
+      assert account.home == "/var/lib/_vovrelease" && account.shell == "/usr/bin/false";
+      assert builtins.elem "_vovrelease" book.users.knownUsers;
+      assert lib.hasInfix "_vovrelease must not be an administrator"
+        book.system.activationScripts.preActivation.text;
+      # The release user reads its two files and nothing else, and the host
+      # runners' user, whose jobs come from pull requests, reads neither.
+      assert
+        userSecrets == [
+          "release-runner-file-build-inputs-r2-read"
+          "release-runner-file-vov-ios-build-age-key"
+        ];
+      assert builtins.attrNames fileSecrets == userSecrets;
+      assert lib.all (name: book.sops.secrets.${name}.mode == "0400") userSecrets;
+      assert !(lib.any (lib.hasPrefix "release-runner-") (readableBy "_hostrunner" book.sops.secrets));
+      assert release.repository == "Virtual-Outfit-Vault/vov" && release.runnerGroup == "vov-testflight";
+      assert release.labels == [ "vov-macos-release" ] && release.ref == "refs/heads/main";
+      assert
+        release.events == [
+          "schedule"
+          "workflow_dispatch"
+        ];
+      assert release.environment == { VOV_SLOT = "3"; };
+      # Its label is its own: no host runner, which takes pull requests, has it.
+      assert lib.intersectLists release.labels book.homelab.hostRunners.labels == [ ];
+      assert
+        !(lib.any (runner: runner.environment.VOV_SLOT or null == "3") (
+          builtins.attrValues book.homelab.hostRunners.runners
+        ));
+      pkgs.runCommand "homelab-release-runner-check" { } ''
+        /usr/bin/plutil -lint ${plist}
+        if /usr/bin/plutil -extract UserName raw -o - ${plist} >/dev/null 2>&1; then
+          echo "${plist}: the root wrapper drops to _vovrelease itself" >&2
+          exit 1
+        fi
+        test "$(/usr/bin/plutil -extract KeepAlive raw -o - ${plist})" = true
+
+        # The runner runs as _vovrelease in its own launchd domain, with the
+        # job-started hook, the slot and the paths of its two files.
+        /usr/bin/grep -q 'launchctl asuser 454 /usr/bin/sudo -u _vovrelease /usr/bin/env -i' ${start}
+        /usr/bin/grep -q 'HOME=/var/lib/_vovrelease ' ${start}
+        /usr/bin/grep -Eq 'ACTIONS_RUNNER_HOOK_JOB_STARTED=/nix/store/[^ ]+-homelab-release-runner-job-started ' ${start}
+        /usr/bin/grep -q "SOPS_AGE_KEY_FILE=${ageKey}" ${start}
+        /usr/bin/grep -q 'VOV_SLOT=3' ${start}
+        # It joins the organization's runner group, never the repository's
+        # default runners.
+        /usr/bin/grep -q -- '--url https://github.com/Virtual-Outfit-Vault --runnergroup vov-testflight' ${register}/bin/homelab-release-runner-register
+        /usr/bin/grep -q -- '--disableupdate --no-default-labels' ${register}/bin/homelab-release-runner-register
+        /usr/bin/grep -q -- '--labels vov-macos-release ' ${register}/bin/homelab-release-runner-register
+
+        /usr/bin/plutil -lint ${prunePlist}
+        test "$(/usr/bin/plutil -extract UserName raw -o - ${prunePlist})" = _vovrelease
+        test "$(/usr/bin/plutil -extract StartInterval raw -o - ${prunePlist})" = 86400
+
+        # Its secrets file holds only the declared files' keys.
+        ${pkgs.yq-go}/bin/yq -o=json 'del(.sops)' ${release.secretsFile} \
+          | ${pkgs.jq}/bin/jq -e --argjson expected ${lib.escapeShellArg secretKeys} \
+            '[paths(scalars) | map(tostring) | join("/")] | sort == $expected'
+
+        export STUB=$PWD/stub HOME=$PWD/home
+        mkdir -p "$STUB" "$HOME/Library"
+        job() {
+          env -i HOME="$HOME" STUB="$STUB" PATH=/usr/bin:/bin "$@" ${hook} >"$TMPDIR/out" 2>&1
+        }
+        refused() {
+          if job "$@"; then
+            echo "the hook let through: $*" >&2
+            exit 1
+          fi
+          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch on refs/heads/main of Virtual-Outfit-Vault/vov' "$TMPDIR/out"
+        }
+
+        # A pull request, a push, another ref or repository, and a job with no
+        # event are refused before the keychain is touched.
+        main="GITHUB_REPOSITORY=Virtual-Outfit-Vault/vov"
+        refused "$main" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
+        refused "$main" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
+        refused "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/mainline
+        refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_REF=refs/heads/main
+        test ! -e "$STUB/argv"
+
+        # A scheduled run on main makes the keychain with a random password only
+        # the user reads, unlocks it and makes it the default and only one; the
+        # password never reaches an argument list.
+        job "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        keychain="$HOME/Library/Keychains/vov-release.keychain-db"
+        password="$(cat "$HOME/.vov-release-keychain-password")"
+        test "${"$"}{#password}" = 64
+        test "$(/usr/bin/stat -f %Lp "$HOME/.vov-release-keychain-password")" = 600
+        if /usr/bin/grep -qF "$password" "$STUB/argv"; then
+          echo "the keychain password reached security's arguments" >&2
+          exit 1
+        fi
+        /usr/bin/grep -qxF "create-keychain -p $password $keychain" "$STUB/stdin"
+        /usr/bin/grep -qxF "unlock-keychain -p $password $keychain" "$STUB/stdin"
+        /usr/bin/grep -qxF "set-keychain-settings $keychain" "$STUB/argv"
+        /usr/bin/grep -qxF "list-keychains -d user -s $keychain" "$STUB/argv"
+        /usr/bin/grep -qxF "default-keychain -d user -s $keychain" "$STUB/argv"
+        /usr/bin/grep -q 'no signing key in the keychain yet' "$TMPDIR/out"
+
+        # A run started by hand reuses the keychain and its password, and lets
+        # codesign at the keys Xcode added since.
+        touch "$STUB/keys"
+        job "$main" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        test "$(/usr/bin/grep -c '^create-keychain ' "$STUB/stdin")" = 1
+        test "$(/usr/bin/grep -c '^unlock-keychain ' "$STUB/stdin")" = 2
+        test "$(cat "$HOME/.vov-release-keychain-password")" = "$password"
+        /usr/bin/grep -qxF "set-key-partition-list -S apple-tool:,apple:,codesign: -s -k $password $keychain" "$STUB/stdin"
+        if /usr/bin/grep -q 'no signing key' "$TMPDIR/out"; then exit 1; fi
+
+        # A keychain that won't unlock fails the job.
+        echo wrong >"$HOME/.vov-release-keychain-password"
+        if job "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main; then
+          echo "a keychain that did not unlock passed" >&2
+          exit 1
+        fi
         touch "$out"
       '';
     management-client = self.packages.${system}.homelab;

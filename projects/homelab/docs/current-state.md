@@ -49,6 +49,8 @@ assignment. `hosts/<name>.nix` holds each host's settings.
   `0x63616c/world-wide-webb` ([Linux runners](linux-runners.md), [runner operations](operations-runners.md)).
 - Two persistent host runners for `Virtual-Outfit-Vault/vov`'s iOS check, label
   `vov-macos`, as the non-administrator `_hostrunner` ([host runners](host-runners.md)).
+- One release runner for `Virtual-Outfit-Vault/vov`'s scheduled TestFlight builds, label
+  `vov-macos-release`, as `_vovrelease`, which only main reaches ([release runner](release-runner.md)).
 - The non-administrator `coding` account (UID 502) with its tools and Xcode 27.2
   ([coding](coding.md), [Rex](rex.md)).
 

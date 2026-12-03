@@ -44,13 +44,15 @@ activation. See [updates](docs/updates.md) and [releases](docs/releases.md).
 
 | Host | Current role |
 | --- | --- |
-| `homelab-macbook` | Disposable macOS and Linux runner guests for `world-wide-webb`, two [host runners](docs/host-runners.md) for `Virtual-Outfit-Vault/vov`'s iOS check; non-admin `coding` account. |
+| `homelab-macbook` | Disposable macOS and Linux runner guests for `world-wide-webb`, two [host runners](docs/host-runners.md) for `Virtual-Outfit-Vault/vov`'s iOS check, its main-only [release runner](docs/release-runner.md) for TestFlight builds; non-admin `coding` account. |
 | `homelab-mac-mini` | Production application services, including Control Center and monitoring. |
 
 The runner controller admits three jobs in total and one macOS guest.
 `world-wide-webb`'s jobs run in disposable guests and the host keeps their
 GitHub App key; vov's iOS jobs run on the host itself as `_hostrunner`, with
-its network (see [host runners](docs/host-runners.md)). See
+its network (see [host runners](docs/host-runners.md)); its TestFlight builds run
+as `_vovrelease`, which only main's scheduled builds reach (see
+[release runner](docs/release-runner.md)). See
 [runner validation](docs/research/runner-validation.md) and
 [Linux runners](docs/linux-runners.md). Host identities, encrypted secrets and
 service data stay outside generated images and Git plaintext.
