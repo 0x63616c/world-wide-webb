@@ -542,9 +542,13 @@ in
           printf '%s\n' "$*" >>"$PFSTUB/calls"
           case "$*" in
             "-q -a com.apple/400.homelab-hostrunner -f "*) cat "$5" >"$PFSTUB/anchor" ;;
+            "-q -f $PFSTUB/pf.conf") touch "$PFSTUB/stock" ;;
             "-s info") [ -e "$PFSTUB/enabled" ] && echo "Status: Enabled for 0 days" || echo "Status: Disabled" ;;
             "-E") touch "$PFSTUB/enabled"; printf 'pf enabled\nToken : 1234\n' >&2 ;;
-            "-s rules") [ -e "$PFSTUB/stock" ] && echo 'anchor "com.apple/*" all' ;;
+            "-s rules")
+              if [ -e "$PFSTUB/stock" ]; then echo 'anchor "com.apple/*" all'
+              elif [ -e "$PFSTUB/custom" ]; then echo 'pass all flags S/SA keep state'
+              fi ;;
             "-a com.apple/400.homelab-hostrunner -s rules") [ -e "$PFSTUB/anchor" ] && /sbin/pfctl -q -n -v -a x -f "$PFSTUB/anchor" 2>/dev/null ;;
           esac
           true
@@ -552,6 +556,7 @@ in
         egress = book.system.build.hostRunnerEgress {
           inherit pfctl;
           tokenFile = ''"$PFSTUB/token"'';
+          pfConf = ''"$PFSTUB/pf.conf"'';
         };
         plist =
           pkgs.writeText "homelab-hostrunner-egress.plist"
@@ -566,11 +571,19 @@ in
         /usr/bin/grep -qxF 'block return out quick proto tcp from any to <homelab_hostrunner_private> user = 453' parsed
         /usr/bin/grep -qxF 'block return out quick proto udp from any to <homelab_hostrunner_private> user = 453' parsed
         /usr/bin/grep -qxF 'block return in quick on lo0 proto tcp all user != 453 tagged HOMELAB_HOSTRUNNER' parsed
+        # DNS reaches the declared resolvers only, and localhost keeps no state.
+        /usr/bin/grep -qxF 'table <homelab_hostrunner_resolvers> const { 192.168.0.1 100.100.100.100 fd7a:115c:a1e0::53 }' parsed
+        /usr/bin/grep -qxF 'pass out quick proto udp from any to <homelab_hostrunner_resolvers> port = 53 user = 453 keep state' parsed
+        test "$(/usr/bin/grep -c 'port = 53' parsed)" = 2
+        test "$(/usr/bin/grep -c '<homelab_hostrunner_resolvers> port = 53' parsed)" = 2
+        /usr/bin/grep -qxF 'pass out quick on lo0 proto tcp all user = 453 no state tag HOMELAB_HOSTRUNNER' parsed
         # Every rule names the runner user, so nothing else on the host matches one.
         test "$(/usr/bin/grep -v '^table ' parsed | /usr/bin/grep -cv -e 'user = 453' -e 'user != 453 tagged HOMELAB_HOSTRUNNER')" = 0
 
         /usr/bin/plutil -lint ${plist}
         test "$(/usr/bin/plutil -extract RunAtLoad raw -o - ${plist})" = true
+        # It puts the rules back every minute, not only at boot and activation.
+        test "$(/usr/bin/plutil -extract StartInterval raw -o - ${plist})" = 60
         if /usr/bin/plutil -extract UserName raw -o - ${plist} >/dev/null 2>&1; then exit 1; fi
         # A runner starts only once the rules are in force.
         gate='^ *if ! /nix/store/[^ ]*-homelab-hostrunner-egress verify; then$'
@@ -593,12 +606,25 @@ in
         rm "$PFSTUB/token"
         ${egress} load
         test "$(/usr/bin/grep -cx -- -E "$PFSTUB/calls")" = 2
-        # Verify fails when pf is off or the stock anchor point is gone.
+        # Verify fails when pf is off or the stock anchor point is gone, and
+        # the next load puts pf back on.
         rm "$PFSTUB/enabled"
         if ${egress} verify; then exit 1; fi
-        touch "$PFSTUB/enabled"
+        ${egress} load
+        ${egress} verify
         rm "$PFSTUB/stock"
         if ${egress} verify; then exit 1; fi
+        # With no main ruleset loaded (a boot before com.apple.pfctl ran), load
+        # loads /etc/pf.conf itself, so the anchor point exists.
+        test "$(/usr/bin/grep -c -- "-q -f $PFSTUB/pf.conf" "$PFSTUB/calls")" = 0
+        ${egress} load
+        test "$(/usr/bin/grep -cx -- "-q -f $PFSTUB/pf.conf" "$PFSTUB/calls")" = 1
+        ${egress} verify
+        # A main ruleset someone else loaded is never replaced.
+        rm "$PFSTUB/stock"
+        touch "$PFSTUB/custom"
+        if ${egress} load; then exit 1; fi
+        test "$(/usr/bin/grep -cx -- "-q -f $PFSTUB/pf.conf" "$PFSTUB/calls")" = 1
         touch "$out"
       '';
     management-client = self.packages.${system}.homelab;

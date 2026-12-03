@@ -78,28 +78,41 @@ let
   # other account's localhost TCP service. The rules live in an anchor under
   # macOS's own "com.apple/*" anchor point in the stock /etc/pf.conf, which is not
   # edited. Only packets of sockets owned by the runner user match: the rest of
-  # the host never sees these rules. DNS stays open, for tools that query the
-  # resolver in /etc/resolv.conf or Tailscale's directly. On loopback, pf sees one
-  # socket per packet, so the client's outgoing SYN is tagged and dropped on its
-  # way in unless the runner user owns the listening socket: its own dev stack
-  # keeps working.
+  # the host never sees these rules. DNS stays open to the declared resolvers
+  # only, for tools that query one directly. On loopback, pf sees one socket per
+  # packet, so the client's outgoing SYN is tagged and dropped on its way in
+  # unless the runner user owns the listening socket: its own dev stack keeps
+  # working. The loopback pass keeps no state, so a job's localhost connections
+  # never fill pf's state table, which the whole host shares.
   egressAnchor = "com.apple/400.homelab-hostrunner";
   egressRules = pkgs.writeText "homelab-hostrunner-egress.pf" ''
     table <homelab_hostrunner_private> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, fc00::/7, fe80::/10 }
-    pass out quick proto { tcp, udp } to <homelab_hostrunner_private> port 53 user ${toString uid}
+    table <homelab_hostrunner_resolvers> const { ${lib.concatStringsSep ", " cfg.resolvers} }
+    pass out quick proto { tcp, udp } to <homelab_hostrunner_resolvers> port 53 user ${toString uid}
     block return out quick proto { tcp, udp } to <homelab_hostrunner_private> user ${toString uid}
-    pass out quick on lo0 proto tcp all user ${toString uid} tag HOMELAB_HOSTRUNNER
+    pass out quick on lo0 proto tcp all user ${toString uid} no state tag HOMELAB_HOSTRUNNER
     block return in quick on lo0 proto tcp all user != ${toString uid} tagged HOMELAB_HOSTRUNNER
   '';
   # load: install the rules and hold a pf enable reference of our own (pf is off
   # unless something enables it, and stays on while any reference is held; the
-  # token file lives in /var/run, which boot clears). verify: the rules are in
-  # force. The runners start only after verify passes.
+  # token file lives in /var/run, which boot clears). With no main ruleset loaded
+  # (com.apple.pfctl loads /etc/pf.conf at boot, maybe after this runs), it loads
+  # /etc/pf.conf itself, so the anchor point exists; a ruleset someone else loaded
+  # is never replaced. verify: the rules are in force. The runners start only
+  # after verify passes, and the daemon runs load every minute, so a flushed
+  # anchor or a disabled pf is put back.
   egress =
-    { pfctl, tokenFile }:
+    {
+      pfctl,
+      tokenFile,
+      pfConf,
+    }:
     pkgs.writeShellScript "homelab-hostrunner-egress" ''
       set -euo pipefail
       if [ "$1" = load ]; then
+        if [ -z "$(${pfctl} -s rules 2>/dev/null)" ]; then
+          ${pfctl} -q -f ${pfConf}
+        fi
         ${pfctl} -q -a ${egressAnchor} -f ${egressRules}
         if [[ "$(${pfctl} -s info 2>/dev/null)" != *"Status: Enabled"* ]] || [ ! -s ${tokenFile} ]; then
           token=$(${pfctl} -E 2>&1)
@@ -113,6 +126,7 @@ let
   egressScript = egress {
     pfctl = "/sbin/pfctl";
     tokenFile = "/var/run/homelab-hostrunner-egress.token";
+    pfConf = "/etc/pf.conf";
   };
 
   # Shared by the daemons and the register command. All of it runs as root and
@@ -380,6 +394,10 @@ in
       type = lib.types.path;
       description = "SOPS file holding host-runners/files/<name>.";
     };
+    resolvers = lib.mkOption {
+      type = lib.types.nonEmptyListOf lib.types.str;
+      description = "The DNS servers the host uses, the only private addresses jobs reach, on port 53 alone.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -442,6 +460,7 @@ in
           ];
           serviceConfig = {
             RunAtLoad = true;
+            StartInterval = 60;
             StandardOutPath = "/dev/null";
             StandardErrorPath = "/dev/null";
           };
