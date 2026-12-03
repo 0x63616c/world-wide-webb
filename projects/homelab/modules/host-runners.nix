@@ -22,9 +22,12 @@ let
   # path; git compares it with the real gitdir, so a /var path never matches.
   stateDirectory = "/private/var/lib/homelab-host-runners";
   # Points a registration's work folder at the runner's work directory, keeping
-  # the file's owner and mode. Registrations made under /var keep working.
+  # the file's owner and mode. Registrations made under /var keep working. The
+  # new file reaches the disk before it replaces the old one, and the rename
+  # before this returns: a power cut leaves one whole registration, never an
+  # empty one the runner would wait on until someone registers it again.
   placeWorkFolder = pkgs.writeText "homelab-host-runner-work-folder.py" ''
-    import json, os, sys, tempfile
+    import json, os, sys
 
     path, work = sys.argv[1:]
     with open(path, encoding="utf-8-sig") as source:
@@ -32,12 +35,25 @@ let
     if settings.get("workFolder") != work:
         settings["workFolder"] = work
         info = os.stat(path)
-        descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
-        with os.fdopen(descriptor, "w") as target:
-            json.dump(settings, target, indent=2)
-        os.chown(temporary, info.st_uid, info.st_gid)
-        os.chmod(temporary, info.st_mode & 0o7777)
-        os.replace(temporary, path)
+        directory = os.path.dirname(path)
+        temporary = os.path.join(directory, ".runner.new")
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(descriptor, "w") as target:
+                json.dump(settings, target, indent=2)
+                target.flush()
+                os.fchown(target.fileno(), info.st_uid, info.st_gid)
+                os.fchmod(target.fileno(), info.st_mode & 0o7777)
+                os.fsync(target.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.lexists(temporary):
+                os.unlink(temporary)
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
         print(f"work folder is {work}")
   '';
   path = lib.concatStringsSep ":" [

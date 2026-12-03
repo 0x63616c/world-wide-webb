@@ -442,6 +442,42 @@ in
         ${pkgs.python3}/bin/python3 ${workFolder} registered/.runner "$PWD/registered/work" >unchanged.out
         test ! -s unchanged.out
 
+        # The new registration reaches the disk before it replaces the old one,
+        # and the rename before the script returns; a rewrite that fails leaves
+        # the old registration and no partial file beside it.
+        mkdir durable
+        printf '{"agentName":"vov-2","workFolder":"/var/lib/homelab-host-runners/vov-2/work"}' >durable/.runner
+        cat >record.py <<'EOF'
+        import os, runpy, stat, sys
+
+        calls = []
+        fsync, replace = os.fsync, os.replace
+        def record_fsync(descriptor):
+            calls.append("directory" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
+            fsync(descriptor)
+        def record_replace(source, target):
+            calls.append("replace")
+            if os.environ.get("FAIL_REPLACE"):
+                raise OSError("replace failed")
+            replace(source, target)
+        os.fsync, os.replace = record_fsync, record_replace
+        sys.argv = sys.argv[1:]
+        try:
+            runpy.run_path(sys.argv[0], run_name="__main__")
+        finally:
+            print(" ".join(calls))
+        EOF
+        cp durable/.runner original.runner
+        if FAIL_REPLACE=1 ${pkgs.python3}/bin/python3 record.py ${workFolder} durable/.runner "$PWD/durable/work" >failed.out 2>&1; then
+          echo "a failed replace was reported as success" >&2
+          exit 1
+        fi
+        cmp durable/.runner original.runner
+        test "$(ls -A durable)" = .runner
+        ${pkgs.python3}/bin/python3 record.py ${workFolder} durable/.runner "$PWD/durable/work" >durable.out
+        test "$(/usr/bin/tail -n 1 durable.out)" = "file replace directory"
+        test "$(ls -A durable)" = .runner
+
         # The runners' secrets file holds only the declared files' keys, so
         # nothing undeclared rides along in it.
         ${pkgs.yq-go}/bin/yq -o=json 'del(.sops)' ${runners.secretsFile} \
