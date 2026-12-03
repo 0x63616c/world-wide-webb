@@ -41,8 +41,8 @@ let
   # makes with the App Store Connect key there, and codesign reads it unattended.
   # Every command that carries the password reads it on stdin (security -i, fed
   # by the shell's own printf), never from its arguments, which other accounts'
-  # processes can list. security -i exits with its last command's status, so
-  # each gets its own.
+  # processes can list, and their output goes nowhere. security -i exits with its
+  # last command's status, so each gets its own.
   keychain =
     { security }:
     pkgs.writeShellScript "homelab-release-runner-keychain" ''
@@ -57,9 +57,15 @@ let
       password="$(cat "$secret")"
       if [ ! -e "$keychain" ]; then
         /bin/mkdir -p "$HOME/Library/Keychains"
-        printf 'create-keychain -p %s %s\n' "$password" "$keychain" | ${security} -i
+        if ! printf 'create-keychain -p %s %s\n' "$password" "$keychain" | ${security} -i >/dev/null 2>&1; then
+          echo "::error::could not create $keychain"
+          exit 1
+        fi
       fi
-      printf 'unlock-keychain -p %s %s\n' "$password" "$keychain" | ${security} -i
+      if ! printf 'unlock-keychain -p %s %s\n' "$password" "$keychain" | ${security} -i >/dev/null 2>&1; then
+        echo "::error::could not unlock $keychain (homelab docs/release-runner.md)"
+        exit 1
+      fi
       ${security} set-keychain-settings "$keychain"
       ${security} list-keychains -d user -s "$keychain"
       ${security} default-keychain -d user -s "$keychain"
@@ -74,8 +80,13 @@ let
 
   # The runner's job-started hook (ACTIONS_RUNNER_HOOK_JOB_STARTED): runs before
   # any step and fails the job unless it is one of the allowed events on the
-  # allowed ref of the one repository. GITHUB_* come from GitHub's job message;
-  # a workflow cannot set them. Then it readies the keychain.
+  # allowed ref of the one repository, in the one workflow at that ref.
+  # GITHUB_WORKFLOW_REF names the workflow the run started from, a caller's for
+  # a reusable workflow, so the workflow called from any other is refused too.
+  # GITHUB_* come from GitHub's job message; a workflow cannot set them. It also
+  # refuses to run while the user's home, which holds the keychain and its
+  # password, is open to anyone else. Then it readies the keychain.
+  workflowRef = "${cfg.repository}/${cfg.workflow}@${cfg.ref}";
   jobStarted =
     { security }:
     pkgs.writeShellScript "homelab-release-runner-job-started" ''
@@ -83,13 +94,18 @@ let
       allowed() {
         [ "''${GITHUB_REPOSITORY:-}" = ${lib.escapeShellArg cfg.repository} ] || return 1
         [ "''${GITHUB_REF:-}" = ${lib.escapeShellArg cfg.ref} ] || return 1
+        [ "''${GITHUB_WORKFLOW_REF:-}" = ${lib.escapeShellArg workflowRef} ] || return 1
         case "''${GITHUB_EVENT_NAME:-}" in
           ${lib.concatStringsSep " | " cfg.events}) return 0 ;;
         esac
         return 1
       }
       if ! allowed; then
-        echo "::error::this runner takes only ${lib.concatStringsSep " and " cfg.events} on ${cfg.ref} of ${cfg.repository}, not ''${GITHUB_EVENT_NAME:-?} on ''${GITHUB_REF:-?} of ''${GITHUB_REPOSITORY:-?} (homelab docs/release-runner.md)"
+        echo "::error::this runner takes only ${lib.concatStringsSep " and " cfg.events} of ${workflowRef}, not ''${GITHUB_EVENT_NAME:-?} of ''${GITHUB_WORKFLOW_REF:-?} on ''${GITHUB_REF:-?} of ''${GITHUB_REPOSITORY:-?} (homelab docs/release-runner.md)"
+        exit 1
+      fi
+      if [ "$(/usr/bin/stat -f %Lp "$HOME")" != 700 ]; then
+        echo "::error::$HOME must be mode 0700, as it holds the signing keychain (homelab docs/release-runner.md)"
         exit 1
       fi
       exec ${keychain { inherit security; }}
@@ -149,6 +165,14 @@ let
     exec > >(/usr/bin/logger -t homelab-release-runner) 2>&1
     source ${common}
     /usr/bin/install -d -m 0755 -o root -g wheel "$state" "$dir"
+    # The user's home holds the signing keychain and its password: its own, and
+    # closed to every other account, whatever made it.
+    until [ -d ${home} ]; do
+      echo "${home} does not exist; run sudo createhomedir -cu ${user} (docs/release-runner.md)"
+      /bin/sleep 60
+    done
+    /usr/sbin/chown ${user}:${user} ${home}
+    /bin/chmod 0700 ${home}
     if ! registered; then
       echo "${cfg.name} is not registered; run homelab-release-runner-register as root (docs/release-runner.md)"
       until registered; do
@@ -248,6 +272,10 @@ in
     ref = lib.mkOption {
       type = lib.types.strMatching "refs/heads/[A-Za-z0-9_./-]+";
       description = "The only ref whose jobs the job-started hook lets run.";
+    };
+    workflow = lib.mkOption {
+      type = lib.types.strMatching "\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml";
+      description = "The only workflow file of the repository whose jobs the job-started hook lets run, as it is at ref (GITHUB_WORKFLOW_REF).";
     };
     events = lib.mkOption {
       type = lib.types.nonEmptyListOf (

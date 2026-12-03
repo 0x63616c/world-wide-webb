@@ -661,6 +661,7 @@ in
           [ "$1" = -i ] || exit 0
           command="$(cat)"
           printf '%s\n' "$command" >>"$STUB/stdin"
+          echo "security> $command"
           keychain="$HOME/Library/Keychains/vov-release.keychain-db"
           case "$command" in
             "create-keychain -p "*) printf '%s\n' "$command" >"$keychain" ;;
@@ -688,6 +689,7 @@ in
       assert !(lib.any (lib.hasPrefix "release-runner-") (readableBy "_hostrunner" book.sops.secrets));
       assert release.repository == "Virtual-Outfit-Vault/vov" && release.runnerGroup == "vov-testflight";
       assert release.labels == [ "vov-macos-release" ] && release.ref == "refs/heads/main";
+      assert release.workflow == ".github/workflows/testflight.yml";
       assert
         release.events == [
           "schedule"
@@ -715,6 +717,10 @@ in
         /usr/bin/grep -Eq 'ACTIONS_RUNNER_HOOK_JOB_STARTED=/nix/store/[^ ]+-homelab-release-runner-job-started ' ${start}
         /usr/bin/grep -q "SOPS_AGE_KEY_FILE=${ageKey}" ${start}
         /usr/bin/grep -q 'VOV_SLOT=3' ${start}
+        # Root closes the user's home, which holds the keychain, before the
+        # runner starts.
+        /usr/bin/grep -qxF '/usr/sbin/chown _vovrelease:_vovrelease /var/lib/_vovrelease' ${start}
+        /usr/bin/grep -qxF '/bin/chmod 0700 /var/lib/_vovrelease' ${start}
         # It joins the organization's runner group, never the repository's
         # default runners.
         /usr/bin/grep -q -- '--url https://github.com/Virtual-Outfit-Vault --runnergroup vov-testflight' ${register}/bin/homelab-release-runner-register
@@ -732,6 +738,7 @@ in
 
         export STUB=$PWD/stub HOME=$PWD/home
         mkdir -p "$STUB" "$HOME/Library"
+        chmod 0700 "$HOME"
         job() {
           env -i HOME="$HOME" STUB="$STUB" PATH=/usr/bin:/bin "$@" ${hook} >"$TMPDIR/out" 2>&1
         }
@@ -740,25 +747,46 @@ in
             echo "the hook let through: $*" >&2
             exit 1
           fi
-          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch on refs/heads/main of Virtual-Outfit-Vault/vov' "$TMPDIR/out"
+          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch of Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main' "$TMPDIR/out"
         }
 
         # A pull request, a push, another ref or repository, and a job with no
         # event are refused before the keychain is touched.
         main="GITHUB_REPOSITORY=Virtual-Outfit-Vault/vov"
-        refused "$main" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
-        refused "$main" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
-        refused "$main" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
-        refused "$main" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
-        refused "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/mainline
-        refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
-        refused "$main" GITHUB_REF=refs/heads/main
+        workflows=Virtual-Outfit-Vault/vov/.github/workflows
+        testflight="GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/main"
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/mainline
+        refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        refused "$main" "$testflight" GITHUB_REF=refs/heads/main
+        # So are main's other workflows, the testflight workflow called as a
+        # reusable workflow (its jobs carry the caller's GITHUB_WORKFLOW_REF), the
+        # file at another ref or in another repository, and a job naming none.
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/deploy.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/feature GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/testflight.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         test ! -e "$STUB/argv"
+
+        # A home anyone else can open fails the job before the keychain is
+        # touched.
+        chmod 0755 "$HOME"
+        if job "$main" "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main; then
+          echo "the hook ran with a home others can read" >&2
+          exit 1
+        fi
+        /usr/bin/grep -qF "::error::$HOME must be mode 0700" "$TMPDIR/out"
+        test ! -e "$STUB/argv"
+        chmod 0700 "$HOME"
 
         # A scheduled run on main makes the keychain with a random password only
         # the user reads, unlocks it and makes it the default and only one; the
         # password never reaches an argument list.
-        job "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        job "$main" "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         keychain="$HOME/Library/Keychains/vov-release.keychain-db"
         password="$(cat "$HOME/.vov-release-keychain-password")"
         test "${"$"}{#password}" = 64
@@ -773,11 +801,15 @@ in
         /usr/bin/grep -qxF "list-keychains -d user -s $keychain" "$STUB/argv"
         /usr/bin/grep -qxF "default-keychain -d user -s $keychain" "$STUB/argv"
         /usr/bin/grep -q 'no signing key in the keychain yet' "$TMPDIR/out"
+        if /usr/bin/grep -q 'security>' "$TMPDIR/out"; then
+          echo "security's output, which can carry its command, reached the job's log" >&2
+          exit 1
+        fi
 
         # A run started by hand reuses the keychain and its password, and lets
         # codesign at the keys Xcode added since.
         touch "$STUB/keys"
-        job "$main" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        job "$main" "$testflight" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
         test "$(/usr/bin/grep -c '^create-keychain ' "$STUB/stdin")" = 1
         test "$(/usr/bin/grep -c '^unlock-keychain ' "$STUB/stdin")" = 2
         test "$(cat "$HOME/.vov-release-keychain-password")" = "$password"
@@ -786,10 +818,12 @@ in
 
         # A keychain that won't unlock fails the job.
         echo wrong >"$HOME/.vov-release-keychain-password"
-        if job "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main; then
+        if job "$main" "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main; then
           echo "a keychain that did not unlock passed" >&2
           exit 1
         fi
+        /usr/bin/grep -qF "::error::could not unlock $keychain" "$TMPDIR/out"
+        if /usr/bin/grep -q 'security>' "$TMPDIR/out"; then exit 1; fi
         touch "$out"
       '';
     management-client = self.packages.${system}.homelab;

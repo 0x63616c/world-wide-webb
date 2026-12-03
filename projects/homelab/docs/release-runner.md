@@ -31,31 +31,44 @@ Three guards, each enough on its own for a pull request:
 - **A job-started hook** (`ACTIONS_RUNNER_HOOK_JOB_STARTED`). Before any step
   of every job, as the runner user, it fails the job unless
   `GITHUB_REPOSITORY` is `Virtual-Outfit-Vault/vov`, `GITHUB_REF` is
-  `refs/heads/main` and `GITHUB_EVENT_NAME` is `schedule` or
-  `workflow_dispatch`. Those come from GitHub's job message, which a workflow
-  cannot set. So `pull_request`, `pull_request_target` (whose ref is main but
-  whose event is not allowed), a push, and a dispatch of another branch all fail
-  at "Set up runner" with an error naming this page. The flake check runs the
-  hook against each of them.
+  `refs/heads/main`, `GITHUB_EVENT_NAME` is `schedule` or
+  `workflow_dispatch`, and `GITHUB_WORKFLOW_REF` is
+  `Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main`.
+  Those come from GitHub's job message, which a workflow cannot set. So
+  `pull_request`, `pull_request_target` (whose ref is main but whose event is
+  not allowed), a push, a dispatch of another branch, any other workflow on main,
+  and `testflight.yml` called as a reusable workflow from another (its jobs
+  carry the caller's `GITHUB_WORKFLOW_REF`) all fail at "Set up runner" with an
+  error naming this page. The flake check runs the hook against each of them.
+  This pin is what keeps the runner to the one workflow once the group's
+  restriction goes with the Enterprise trial.
 
-The group was made through GitHub's API: the `vov-admin` GitHub App that applies
-vov's `infra/live/shared/github` has no organization self-hosted runners
-permission, so it can't be declared there until that permission is granted.
+The group is not in code: it was made through GitHub's API on 2026-12-03, as
+the `vov-admin` GitHub App that applies vov's `infra/live/shared/github` has no
+organization **Self-hosted runners** permission. Once an owner grants that
+permission, the group becomes a resource of that unit with an import block.
 GitHub refuses a workflow restriction naming a file that isn't on the ref yet,
-so until vov's `testflight.yml` lands the group names `ios.yml@refs/heads/main`
-(which never asks for this label); then point it at the real one:
+so until vov's `testflight.yml` lands (vov #359) the group names
+`ios.yml@refs/heads/main`, which never asks for this label. **Merging vov #359
+has one more step**, by an owner, right after it lands: point the group at the
+real workflow, then read it back.
 
 ```sh
 gh api -X PATCH orgs/Virtual-Outfit-Vault/actions/runner-groups/4 --input - <<'EOF'
 {"restricted_to_workflows": true,
  "selected_workflows": ["Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main"]}
 EOF
+gh api orgs/Virtual-Outfit-Vault/actions/runner-groups/4 --jq '.selected_workflows'
 ```
 
 ## Isolation
 
 - `_vovrelease`: hidden, no login shell, not an administrator (the managed-user
-  activation check refuses one), home `/var/lib/_vovrelease`.
+  activation check refuses one), home `/var/lib/_vovrelease`. The home holds the
+  signing keychain and its password, so it is the user's own and closed to
+  everyone else: the root daemon sets it to 0700, owned by `_vovrelease`, each
+  time before it starts the runner, whatever made it, and the job-started hook
+  fails any job while it is anything else.
 - As for the host runners, root never acts on a path that user can change: the
   runner program and its registration live in
   `/private/var/lib/homelab-release-runner/<name>`, owned by root, and the user
@@ -86,9 +99,22 @@ EOF
   the next job's hook lets `codesign` use it without a dialog
   (`set-key-partition-list`); until then it logs "no signing key in the
   keychain yet". If the very first signed build stops on a keychain prompt,
-  re-run it: the key's partition list is set by then.
+  re-run it: the key's partition list is set by then. `security`'s output goes
+  to `/dev/null` for every command carrying the password; a keychain that won't
+  unlock fails the job.
+- **The keychain stays unlocked** while the Mac is up, with no timeout, so any
+  `_vovrelease` process can sign without asking. That is accepted because the
+  only processes of that user are this runner and its jobs, which the guards
+  above keep to main's `testflight` workflow; no other account can read the
+  keychain or its password, and the key in it is a development certificate
+  Xcode can revoke and make again (distribution is signed in Apple's cloud).
 - It has no `pf` egress anchor: unlike the host runners it runs only code that
-  was reviewed onto main, the same code `main`'s deploys run.
+  was reviewed onto main, the same code `main`'s deploys run. The host runners'
+  anchor ([host-runners.md](host-runners.md)) also covers this user's
+  localhost: it drops loopback TCP between `_hostrunner`'s sockets and any other
+  account's both ways, so a pull request's job can neither reach this runner's
+  dev stack nor answer its connections from a port it bound first (vov's
+  `vov dev up` then reads the port as held and refuses to start).
 - `VOV_SLOT=3`, so its dev stack (vov's live suite runs before each build) has
   its own ports, database and Simulator device, apart from the host runners'
   slots 1 and 2.

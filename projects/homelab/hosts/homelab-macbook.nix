@@ -93,9 +93,9 @@
   # vov's TestFlight builds (TCKT-357): one runner on the host as the non-admin
   # _vovrelease, in the vov-testflight runner group, which GitHub limits to vov's
   # testflight workflow on main; its job-started hook refuses anything but a
-  # scheduled or hand-started run on main. Its own dev slot, signing keychain and
-  # the ios-build sops tier's age key, none of which _hostrunner's pull-request
-  # jobs can reach (docs/release-runner.md).
+  # scheduled or hand-started run of that workflow on main. Its own dev slot,
+  # signing keychain and the ios-build sops tier's age key, none of which
+  # _hostrunner's pull-request jobs can reach (docs/release-runner.md).
   homelab.releaseRunner = {
     enable = true;
     name = "homelab-macbook-vov-release";
@@ -103,6 +103,7 @@
     runnerGroup = "vov-testflight";
     labels = [ "vov-macos-release" ];
     ref = "refs/heads/main";
+    workflow = ".github/workflows/testflight.yml";
     events = [
       "schedule"
       "workflow_dispatch"
