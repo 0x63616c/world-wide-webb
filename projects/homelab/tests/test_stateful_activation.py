@@ -17,12 +17,16 @@ sys.path.insert(0, str(scripts))
 spec = importlib.util.spec_from_file_location("stateful_activation", scripts / "stateful-activation.py")
 activation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(activation)
+probe_activate_timeout = activation.activate_timeout
 
 
 class StatefulActivationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        timeout = patch.object(activation, "activate_timeout", return_value=activation.ACTIVATE_TIMEOUT)
+        timeout.start()
+        self.addCleanup(timeout.stop)
         self.root = Path(self.temp.name).resolve()
         self.old = self.root / "old"
         self.new = self.root / "new"
@@ -433,7 +437,6 @@ class StatefulActivationTests(unittest.TestCase):
         with (
             patch.object(activation, "run", side_effect=run),
             patch.object(activation, "CURRENT", current),
-            patch.object(activation, "activate_timeout", return_value=activation.ACTIVATE_TIMEOUT),
         ):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 activation.activate(self.new, self.old, 7, "transaction", log)
@@ -470,6 +473,7 @@ class StatefulActivationTests(unittest.TestCase):
                         activation.subprocess, "run", return_value=subprocess.CompletedProcess([], status)
                     ) as launchctl,
                     patch.object(activation, "run") as run,
+                    patch.object(activation, "activate_timeout", probe_activate_timeout),
                 ):
                     activation.activate(self.new, self.old, 7, "transaction", io.StringIO())
                 launchctl.assert_called_once()
