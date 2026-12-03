@@ -532,6 +532,75 @@ in
         test -d "$cache/$drop"
         touch "$out"
       '';
+    host-runner-egress =
+      let
+        lib = pkgs.lib;
+        book = self.darwinConfigurations.homelab-macbook.config;
+        rules = book.system.build.hostRunnerEgressRules;
+        # pfctl as far as the egress script uses it, keeping its state in $PFSTUB.
+        pfctl = pkgs.writeShellScript "pfctl-stub" ''
+          printf '%s\n' "$*" >>"$PFSTUB/calls"
+          case "$*" in
+            "-q -a com.apple/400.homelab-hostrunner -f "*) cat "$5" >"$PFSTUB/anchor" ;;
+            "-s info") [ -e "$PFSTUB/enabled" ] && echo "Status: Enabled for 0 days" || echo "Status: Disabled" ;;
+            "-E") touch "$PFSTUB/enabled"; printf 'pf enabled\nToken : 1234\n' >&2 ;;
+            "-s rules") [ -e "$PFSTUB/stock" ] && echo 'anchor "com.apple/*" all' ;;
+            "-a com.apple/400.homelab-hostrunner -s rules") [ -e "$PFSTUB/anchor" ] && /sbin/pfctl -q -n -v -a x -f "$PFSTUB/anchor" 2>/dev/null ;;
+          esac
+          true
+        '';
+        egress = book.system.build.hostRunnerEgress {
+          inherit pfctl;
+          tokenFile = ''"$PFSTUB/token"'';
+        };
+        plist =
+          pkgs.writeText "homelab-hostrunner-egress.plist"
+            book.environment.launchDaemons."org.nixos.homelab-hostrunner-egress.plist".text;
+        start = book.launchd.daemons.homelab-host-runner-homelab-macbook-vov-1.command;
+      in
+      pkgs.runCommand "homelab-host-runner-egress-check" { } ''
+        /sbin/pfctl -q -n -v -a com.apple/400.homelab-hostrunner -f ${rules} 2>/dev/null >parsed
+        cat parsed
+        # The blocked ranges, as pf reads them.
+        /usr/bin/grep -qxF 'table <homelab_hostrunner_private> const { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10 }' parsed
+        /usr/bin/grep -qxF 'block return out quick proto tcp from any to <homelab_hostrunner_private> user = 453' parsed
+        /usr/bin/grep -qxF 'block return out quick proto udp from any to <homelab_hostrunner_private> user = 453' parsed
+        /usr/bin/grep -qxF 'block return in quick on lo0 proto tcp all user != 453 tagged HOMELAB_HOSTRUNNER' parsed
+        # Every rule names the runner user, so nothing else on the host matches one.
+        test "$(/usr/bin/grep -v '^table ' parsed | /usr/bin/grep -cv -e 'user = 453' -e 'user != 453 tagged HOMELAB_HOSTRUNNER')" = 0
+
+        /usr/bin/plutil -lint ${plist}
+        test "$(/usr/bin/plutil -extract RunAtLoad raw -o - ${plist})" = true
+        if /usr/bin/plutil -extract UserName raw -o - ${plist} >/dev/null 2>&1; then exit 1; fi
+        # A runner starts only once the rules are in force.
+        gate='^ *if ! /nix/store/[^ ]*-homelab-hostrunner-egress verify; then$'
+        /usr/bin/grep -q "$gate" ${start}
+        test "$(/usr/bin/grep -n "$gate" ${start} | cut -d: -f1)" -lt "$(/usr/bin/grep -n 'launchctl asuser' ${start} | cut -d: -f1)"
+
+        export PFSTUB=$PWD/pf
+        mkdir "$PFSTUB"
+        touch "$PFSTUB/stock"
+        if ${egress} verify; then echo "verify passed with no rules loaded" >&2; exit 1; fi
+        # Loading installs the rules, enables pf and keeps the enable token.
+        ${egress} load
+        test "$(cat "$PFSTUB/token")" = 1234
+        cmp "$PFSTUB/anchor" ${rules}
+        ${egress} verify
+        # Loading again holds no second reference.
+        ${egress} load
+        test "$(/usr/bin/grep -cx -- -E "$PFSTUB/calls")" = 1
+        # pf enabled by something else still gets a reference of our own.
+        rm "$PFSTUB/token"
+        ${egress} load
+        test "$(/usr/bin/grep -cx -- -E "$PFSTUB/calls")" = 2
+        # Verify fails when pf is off or the stock anchor point is gone.
+        rm "$PFSTUB/enabled"
+        if ${egress} verify; then exit 1; fi
+        touch "$PFSTUB/enabled"
+        rm "$PFSTUB/stock"
+        if ${egress} verify; then exit 1; fi
+        touch "$out"
+      '';
     management-client = self.packages.${system}.homelab;
     host-operations = self.packages.${system}.homelab-host-ops;
     runner-tart = runnerTools.tart;

@@ -74,6 +74,47 @@ let
     variable: name: "${variable}=${config.sops.secrets.${fileSecret name}.path}"
   ) cfg.secretFiles;
 
+  # pf keeps jobs to the internet: no LAN, tailnet or link-local address, and no
+  # other account's localhost TCP service. The rules live in an anchor under
+  # macOS's own "com.apple/*" anchor point in the stock /etc/pf.conf, which is not
+  # edited. Only packets of sockets owned by the runner user match: the rest of
+  # the host never sees these rules. DNS stays open, for tools that query the
+  # resolver in /etc/resolv.conf or Tailscale's directly. On loopback, pf sees one
+  # socket per packet, so the client's outgoing SYN is tagged and dropped on its
+  # way in unless the runner user owns the listening socket: its own dev stack
+  # keeps working.
+  egressAnchor = "com.apple/400.homelab-hostrunner";
+  egressRules = pkgs.writeText "homelab-hostrunner-egress.pf" ''
+    table <homelab_hostrunner_private> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, fc00::/7, fe80::/10 }
+    pass out quick proto { tcp, udp } to <homelab_hostrunner_private> port 53 user ${toString uid}
+    block return out quick proto { tcp, udp } to <homelab_hostrunner_private> user ${toString uid}
+    pass out quick on lo0 proto tcp all user ${toString uid} tag HOMELAB_HOSTRUNNER
+    block return in quick on lo0 proto tcp all user != ${toString uid} tagged HOMELAB_HOSTRUNNER
+  '';
+  # load: install the rules and hold a pf enable reference of our own (pf is off
+  # unless something enables it, and stays on while any reference is held; the
+  # token file lives in /var/run, which boot clears). verify: the rules are in
+  # force. The runners start only after verify passes.
+  egress =
+    { pfctl, tokenFile }:
+    pkgs.writeShellScript "homelab-hostrunner-egress" ''
+      set -euo pipefail
+      if [ "$1" = load ]; then
+        ${pfctl} -q -a ${egressAnchor} -f ${egressRules}
+        if [[ "$(${pfctl} -s info 2>/dev/null)" != *"Status: Enabled"* ]] || [ ! -s ${tokenFile} ]; then
+          token=$(${pfctl} -E 2>&1)
+          printf '%s\n' "${"$"}{token##*Token : }" >${tokenFile}
+        fi
+      fi
+      [[ "$(${pfctl} -s info 2>/dev/null)" == *"Status: Enabled"* ]] || { echo "pf is not enabled"; exit 1; }
+      [[ "$(${pfctl} -s rules 2>/dev/null)" == *'anchor "com.apple/*"'* ]] || { echo "/etc/pf.conf has no com.apple anchor point"; exit 1; }
+      [[ "$(${pfctl} -a ${egressAnchor} -s rules 2>/dev/null)" == *"user != ${toString uid} tagged HOMELAB_HOSTRUNNER"* ]] || { echo "the ${egressAnchor} rules are not loaded"; exit 1; }
+    '';
+  egressScript = egress {
+    pfctl = "/sbin/pfctl";
+    tokenFile = "/var/run/homelab-hostrunner-egress.token";
+  };
+
   # Shared by the daemons and the register command. All of it runs as root and
   # touches only root-owned paths: the state directory, each runner's directory
   # in it, the program copied there and its registration. The two directories
@@ -178,6 +219,12 @@ let
         echo "${name} is not registered; run homelab-host-runners-register as root (docs/host-runners.md)"
         until registered ${name} ${lib.escapeShellArg (registration name)}; do
           /bin/sleep 60
+        done
+      fi
+      if ! ${egressScript} verify; then
+        echo "${name} waits for the _hostrunner egress rules (org.nixos.homelab-hostrunner-egress)"
+        until ${egressScript} verify >/dev/null; do
+          /bin/sleep 30
         done
       fi
       prepare ${name}
@@ -386,8 +433,23 @@ in
       ) cfg.runners
       // {
         homelab-host-runners-prune = pruneDaemon;
+        homelab-hostrunner-egress = {
+          command = lib.escapeShellArgs [
+            "${pkgs.writeShellScript "homelab-hostrunner-egress-logged" ''
+              exec > >(/usr/bin/logger -t homelab-hostrunner-egress) 2>&1
+              exec ${egressScript} load
+            ''}"
+          ];
+          serviceConfig = {
+            RunAtLoad = true;
+            StandardOutPath = "/dev/null";
+            StandardErrorPath = "/dev/null";
+          };
+        };
       };
     system.build.hostRunnerPrune = prune;
     system.build.hostRunnerWorkFolder = placeWorkFolder;
+    system.build.hostRunnerEgress = egress;
+    system.build.hostRunnerEgressRules = egressRules;
   };
 }
