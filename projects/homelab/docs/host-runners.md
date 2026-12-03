@@ -33,14 +33,37 @@ Tart guest would need all three in a pinned image; the host already has them.
   by this user (owned by it or its group, or readable by any group or everyone
   through its mode alone), or if the runners' secrets file holds any key but the
   declared files.
-- Jobs share the MacBook's network. Unlike the Tart guests, which reach the
-  network only through Softnet, a job can reach the tailnet as far as the
-  MacBook's Tailscale ACL allows (the Mac mini's services, Control Center, Home
-  Assistant), the home LAN, and anything listening on the MacBook's localhost,
-  such as the `coding` account's dev servers. Nothing blocks this yet. The
-  recommended next step is a `pf` rule for `user _hostrunner` and a narrower
-  Tailscale ACL for the MacBook, applied with someone at the machine: a wrong
-  rule can cut the host off.
+- Jobs reach the internet (GitHub, the Nix caches, Apple), not the network around
+  the MacBook. A `pf` anchor, `com.apple/400.homelab-hostrunner`, refuses the
+  runner user's TCP and UDP to 10/8, 172.16/12, 192.168/16, 100.64/10 (the
+  tailnet), 169.254/16, fc00::/7 (with Tailscale's IPv6) and fe80::/10, and its
+  TCP to any localhost service another account owns, such as the `coding`
+  account's dev servers or the host's own LAN and tailnet addresses. Its own dev
+  stack on localhost keeps working; that pass keeps no pf state, so a busy job
+  never fills the state table the whole host shares. DNS (port 53) stays open
+  only to the resolvers `homelab.hostRunners.resolvers` declares (the router and
+  Tailscale's MagicDNS), for tools that query one directly; lookups through the
+  system resolver come from `mDNSResponder`, not the runner user. Every rule
+  matches only that user's sockets, so the rest of the host is untouched.
+  `org.nixos.homelab-hostrunner-egress` loads the anchor under the stock
+  `/etc/pf.conf`'s `com.apple/*` anchor point at boot, on each change and every
+  minute after, and holds its own pf enable reference, so a flushed anchor or a
+  disabled pf is put back within a minute. If no main ruleset is loaded yet
+  (`com.apple.pfctl` loads `/etc/pf.conf` at boot, maybe after it), it loads
+  `/etc/pf.conf` itself; a ruleset someone else loaded is never replaced. A
+  runner starts only after the rules are in force, and waits (logging why) until
+  they are; failures go to the system log under `homelab-hostrunner-egress`.
+  Check the rules as root with `pfctl -a com.apple/400.homelab-hostrunner -s rules`
+  and `pfctl -s info`. The MacBook's Tailscale ACL still applies to everything
+  else on it. Known gaps:
+  - ICMP and localhost UDP are not filtered: pf can't tell whose socket an ICMP
+    packet belongs to, or a UDP reply from a request.
+  - The LAN hands out only a ULA IPv6 prefix today (inside fc00::/7). If the
+    router starts handing out a global IPv6 prefix, the LAN's hosts become
+    reachable over it: the repository declares no such prefix to block.
+  - Jobs still reach the LAN and the tailnet through the Nix daemon, by design.
+    Builds and fetches a job asks for run as root or `_nixbld*`, not the runner
+    user, and can use substituters and fixed-output fetches on private addresses.
 - The runners are persistent and share the user, so a job's files stay for the
   next one (vov relies on this for warm build caches), and a job can read the
   runners' credentials and change what later jobs, including `main`'s, start

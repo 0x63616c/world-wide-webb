@@ -82,6 +82,13 @@
     runners."homelab-macbook-vov-2".environment.VOV_SLOT = "2";
     secretFiles.BUILD_INPUTS_R2_READ_CREDENTIALS_FILE = "build-inputs-r2-read";
     secretsFile = ../secrets/homelab-macbook-host-runners.sops.yaml;
+    # The LAN router, which DHCP hands the MacBook as its resolver (the gateway
+    # the Mini declares for Home Assistant), and Tailscale's MagicDNS.
+    resolvers = [
+      "192.168.0.1"
+      "100.100.100.100"
+      "fd7a:115c:a1e0::53"
+    ];
   };
   homelab.monitoring.agent = {
     enable = true;
