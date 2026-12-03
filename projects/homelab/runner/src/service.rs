@@ -216,7 +216,7 @@ fn acknowledge_fleet_hold(
     gate: &Gate,
     journal: &Journal,
     observed: &mut Observation,
-    inventory_safe: bool,
+    drain_safe: bool,
     busy_inventory: bool,
 ) {
     match gate.read_hold() {
@@ -224,10 +224,9 @@ fn acknowledge_fleet_hold(
             // Root may publish a hold after discovery's earlier gate read.
             // Apply it to this decision before promising that the fleet is idle.
             observed.admission_safe = false;
-            if let Err(error) = gate.acknowledge(
-                &request,
-                journal.is_idle() && inventory_safe && !busy_inventory,
-            ) {
+            if let Err(error) =
+                gate.acknowledge(&request, journal.is_idle() && drain_safe && !busy_inventory)
+            {
                 tracing::warn!(category=%error, "activation hold acknowledgement failed");
             }
         }
@@ -347,6 +346,9 @@ pub struct LiveBackend {
     fleet_owned: Vec<Attempt>,
     fleet_inventory_permitted: bool,
     last_inventory_safe: bool,
+    /// The VM inventory read and shows no VM outside the journal. Unlike admission,
+    /// draining needs no GitHub inventory: a registration without a VM runs nothing.
+    last_drain_safe: bool,
     inventory_loaded: bool,
     inventory_cache: Option<Vec<LocalVm>>,
     host_pressure: crate::resources::HostPressure,
@@ -383,6 +385,7 @@ impl LiveBackend {
             fleet_owned: Vec::new(),
             fleet_inventory_permitted: true,
             last_inventory_safe: false,
+            last_drain_safe: false,
             inventory_loaded: false,
             inventory_cache: None,
             host_pressure: crate::resources::HostPressure::default(),
@@ -851,11 +854,10 @@ impl LiveBackend {
                         })
             })
         });
-        let inventory_safe = inventory.as_ref().is_some_and(Result::is_ok)
-            && self.snapshot_complete
-            && !vm_orphan
-            && !runner_orphan;
+        let drain_safe = inventory.as_ref().is_some_and(Result::is_ok) && !vm_orphan;
+        let inventory_safe = drain_safe && self.snapshot_complete && !runner_orphan;
         self.last_inventory_safe = inventory_safe;
+        self.last_drain_safe = drain_safe;
         let root_control =
             std::fs::symlink_metadata(&self.runtime.control_directory).is_ok_and(|metadata| {
                 metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o7777 == 0o755
@@ -1069,7 +1071,7 @@ impl LiveBackend {
             && let Ok(Some(request)) = hold
             && let Err(error) = self
                 .gate
-                .acknowledge(&request, journal.active.is_none() && inventory_safe)
+                .acknowledge(&request, journal.active.is_none() && drain_safe)
         {
             tracing::warn!(category=%error,"activation hold acknowledgement failed");
         }
@@ -1493,7 +1495,7 @@ impl EngineBackend for LiveBackend {
         let mut observed = self
             .observe_one(&admission, &journal.project(None), now)
             .await;
-        let inventory_safe = self.last_inventory_safe;
+        let drain_safe = self.last_drain_safe;
         observed.admission_safe &= admission.admission_enabled && pressure_safe;
         if config.admission_enabled {
             observed
@@ -1545,7 +1547,7 @@ impl EngineBackend for LiveBackend {
             &self.gate,
             journal,
             &mut observed,
-            inventory_safe,
+            drain_safe,
             busy_inventory,
         );
         if admission_was_safe && !observed.admission_safe {
@@ -2091,6 +2093,37 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn idle_fleet_acknowledges_a_drain_without_github_inventory() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut backend, config, _) = fleet_fixture(directory.path());
+        backend.snapshot_complete = false;
+        backend.snapshots.clear();
+        let gate = Gate::new(&config.control_directory, &config.state_directory);
+        let request = gate.request_hold().unwrap();
+        backend.last_hold = Some(request.token.clone());
+        let observed = backend
+            .observe(&config.policy, &Journal::default(), 10)
+            .await;
+        assert!(gate.read_ack(&request).unwrap().unwrap().idle);
+        assert!(!observed.admission_safe);
+        assert!(
+            observed
+                .admission_blockers
+                .contains(&"github_inventory_incomplete")
+        );
+
+        // A VM outside the journal may still be running a job, so it blocks the drain.
+        let orphan = serde_json::json!([{"Source":"local","Name":format!("homelab-macbook-job-{}", "d".repeat(32)),"State":"running","Running":true}]);
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\nlist) printf '%s' '{orphan}';;\nexec) printf '501\\n';;\nesac\n"
+        );
+        std::fs::write(&config.tart.binary, script).unwrap();
+        backend
+            .observe(&config.policy, &Journal::default(), 20)
+            .await;
+        assert!(!gate.read_ack(&request).unwrap().unwrap().idle);
+    }
     #[tokio::test]
     async fn fleet_cleanup_and_orphan_checks_recognize_every_owned_vm() {
         let directory = tempfile::tempdir().unwrap();

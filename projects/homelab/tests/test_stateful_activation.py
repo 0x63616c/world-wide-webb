@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -415,6 +416,107 @@ class StatefulActivationTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "Interrupted"):
                 activation.guard(self.new, self.root, current, profile)
+
+    def activate_failing_at(self, failing, current_system):
+        current = self.root / "current"
+        current.unlink(missing_ok=True)
+        current.symlink_to(current_system)
+        (self.new / "activate").write_text("#!/usr/bin/env -i /nix/store/fixture/bin/bash\n")
+        commands = []
+
+        def run(command, *args, **kwargs):
+            commands.append((command, kwargs.get("timeout")))
+            if failing in command[-1]:
+                raise RuntimeError("injected failure")
+
+        log = io.StringIO()
+        with (
+            patch.object(activation, "run", side_effect=run),
+            patch.object(activation, "CURRENT", current),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected"):
+                activation.activate(self.new, self.old, 7, "transaction", log)
+        return commands, log.getvalue()
+
+    def test_failed_activation_points_the_boot_profile_back_at_the_running_system(self):
+        for failing in ("activate-user", "activate"):
+            with self.subTest(failing=failing):
+                commands, log = self.activate_failing_at(failing, self.old)
+                self.assertEqual(commands[0][0], activation.set_profile(self.new))
+                self.assertEqual(commands[-1][0], activation.set_profile(self.old))
+                self.assertIn("boot profile is the running system again", log)
+
+    def test_activation_that_switched_systems_keeps_the_candidate_profile(self):
+        commands, log = self.activate_failing_at("activate", self.new)
+        self.assertNotIn(activation.set_profile(self.old), [command for command, _ in commands])
+        self.assertEqual(log, "")
+
+    def test_activate_outlasts_the_runner_drain_it_contains(self):
+        runners = (Path(__file__).parents[1] / "modules/runners.nix").read_text()
+        drains = [int(seconds) for seconds in re.findall(r"--timeout-seconds (\d+)", runners)]
+        self.assertTrue(drains)
+        self.assertGreater(activation.ACTIVATE_TIMEOUT, max(drains) + 600)
+        (self.new / "activate").write_text("#!/usr/bin/env -i /nix/store/fixture/bin/bash\n")
+        with patch.object(activation, "run") as run:
+            activation.activate(self.new, self.old, 7, "transaction", io.StringIO())
+        self.assertEqual(run.call_args_list[-1].kwargs["timeout"], activation.ACTIVATE_TIMEOUT)
+
+    def failed_activation(self, plan, current_system, boot_system, phase="activation"):
+        root = self.root / "operations"
+        root.mkdir()
+        (root / "operation.lock").touch()
+        current, profile = root / "current", root / "profile"
+        current.symlink_to(current_system)
+        profile.symlink_to(boot_system)
+        record = {"id": "c" * 32, "phase": phase, "previous": str(self.old), "candidate": str(self.new), "plan": plan}
+        (root / "transaction").write_text(json.dumps(record))
+        (root / "transaction").chmod(0o600)
+        restore = Mock()
+
+        @contextlib.contextmanager
+        def acquire(*_args, **_kwargs):
+            yield 7
+
+        with patch.object(activation.locks, "operation_lock", side_effect=acquire):
+            archive = activation.release_unswitched_activation(root, current, profile, restore)
+        return root, record, restore, archive
+
+    def test_update_retries_a_failed_activation_that_switched_nothing_and_had_no_service_work(self):
+        stateless = {"backup": [], "retire": [], "reconcile": [], "health": [], "recovery": "none"}
+        for boot, restored in ((self.new, True), (self.old, False)):
+            with self.subTest(boot=boot.name):
+                root, record, restore, archive = self.failed_activation(stateless, self.old, boot)
+                self.assertEqual(archive, root / f"transaction-failed-{'c' * 32}")
+                self.assertFalse((root / "transaction").exists())
+                self.assertEqual(json.loads(archive.read_text()), record)
+                if restored:
+                    restore.assert_called_once_with(self.old)
+                else:
+                    restore.assert_not_called()
+                __import__("shutil").rmtree(root)
+
+    def test_failed_activation_with_service_work_or_a_switched_system_keeps_its_journal(self):
+        stateless = {"backup": [], "retire": [], "reconcile": [], "health": [], "recovery": "none"}
+        cases = [
+            (
+                "service work",
+                dict(stateless, reconcile=["hindsight"], health=["hindsight"]),
+                self.old,
+                self.new,
+                "activation",
+            ),
+            ("incomplete plan", {"backup": []}, self.old, self.new, "activation"),
+            ("reconcile phase", stateless, self.old, self.new, "reconcile"),
+            ("switched system", stateless, self.new, self.new, "activation"),
+            ("foreign profile", stateless, self.old, self.root, "activation"),
+        ]
+        for name, plan, current, boot, phase in cases:
+            with self.subTest(name):
+                root, _, restore, archive = self.failed_activation(plan, current, boot, phase)
+                self.assertIsNone(archive)
+                self.assertTrue((root / "transaction").exists())
+                restore.assert_not_called()
+                __import__("shutil").rmtree(root)
 
 
 if __name__ == "__main__":

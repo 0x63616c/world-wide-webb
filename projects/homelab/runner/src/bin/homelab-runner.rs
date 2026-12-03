@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use homelab_runner::{
-    gate::Gate,
+    gate::{Ack, Gate, GateError, HoldRequest},
     service::{self, RuntimeConfig},
     state::Journal,
 };
@@ -151,6 +151,20 @@ fn verify_offline_idle_for_owner(
     }
     Ok(())
 }
+fn take_hold(gate: &Gate) -> Result<HoldRequest, GateError> {
+    let (request, stale) = gate.replace_hold()?;
+    if stale.is_some() {
+        eprintln!("replaced an activation hold left by an activation that did not finish");
+    }
+    Ok(request)
+}
+fn drain_timeout(ack: Option<Ack>, seconds: u64) -> String {
+    let state = match ack {
+        None => "never acknowledged the hold",
+        Some(_) => "still reports a job, its VM or an unowned VM",
+    };
+    format!("drain refused: after {seconds} s the runner controller {state}; activation refused")
+}
 fn main() {
     // Set once before starting worker threads or creating logs/credential-adjacent files.
     rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o077));
@@ -230,7 +244,7 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             root()?;
             let gate = Gate::new(control_directory, &state_directory);
-            let request = gate.request_hold()?;
+            let request = take_hold(&gate)?;
             if offline {
                 verify_unloaded().await?;
                 verify_offline_idle(&state_directory)?;
@@ -239,8 +253,15 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return Ok(());
             }
-            gate.wait_until_idle(&request, Duration::from_secs(timeout_seconds))
-                .await?;
+            match gate
+                .wait_until_idle(&request, Duration::from_secs(timeout_seconds))
+                .await
+            {
+                Err(GateError::Timeout) => {
+                    return Err(drain_timeout(gate.read_ack(&request)?, timeout_seconds).into());
+                }
+                result => result?,
+            }
             println!("admission held; controller confirmed idle");
         }
         Command::Hold {
@@ -248,7 +269,7 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             control_directory,
         } => {
             root()?;
-            Gate::new(control_directory, state_directory).request_hold()?;
+            take_hold(&Gate::new(control_directory, state_directory))?;
             println!("initial activation hold established");
         }
         Command::Release {
@@ -297,6 +318,18 @@ async fn execute(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn drain_timeout_says_whether_the_controller_answered() {
+        assert!(
+            drain_timeout(None, 7800)
+                .contains("after 7800 s the runner controller never acknowledged")
+        );
+        let busy = Ack {
+            token: "a".repeat(32),
+            idle: false,
+        };
+        assert!(drain_timeout(Some(busy), 7800).contains("still reports"));
+    }
     #[test]
     fn offline_journal_inspection_requires_exclusive_idle_valid_state() {
         let root = tempfile::tempdir().unwrap();

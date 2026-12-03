@@ -58,6 +58,33 @@ without `--check-only` only after the check passes; it archives the journal unde
 the operation lock so Comin can make a new attempt. The original recovery set
 remains pinned. This command refuses activation or reconcile phase failures.
 
+## When activation fails
+
+nix-darwin switches `/run/current-system` as its very last step, so a failed
+activation leaves the old system running. The transaction then points the boot
+profile back at it: a reboot boots what was running, and the next update's
+current/boot agreement check passes. A candidate that did switch keeps its profile.
+
+The next update releases a journal by itself only when its plan had no backup,
+retirement, reconciliation or health work and the running system is still the old
+one; it restores the profile first if an activation killed outright left it on the
+candidate, and archives the journal as `transaction-failed-ID`. Any other
+activation or reconcile failure is kept for inspection, as before.
+
+Activation drains the Tart runner controller for at most 7800 s, inside a 3 h
+activation timeout. Its hold is released when activation stops for any reason
+(an EXIT trap), so a refused drain or a later failure never leaves admission held.
+An activation killed outright cannot run the trap; the next drain replaces the hold
+it left. The controller's idle answer needs its VM inventory, not GitHub's runner
+list: a GitHub outage or a removed App installation blocks new jobs, not updates.
+
+macOS creates accounts only from a desktop session or a process with Full Disk
+Access, and Comin has neither. An update that adds an account stops before draining
+the runners and prints the commands that create it, matching the configuration:
+run them once in Terminal on the Mac's desktop, then
+`sudo launchctl kickstart -k system/org.nixos.comin`. Accounts that exist are
+left to nix-darwin.
+
 ## During setup
 
 1. The CLI creates a protected hold before first activation.

@@ -173,7 +173,16 @@ in
     {
       # This applies even when removing the runner service in the new generation.
       # Replacing launchd jobs before idle would interrupt a running build.
+      # Activation can stop anywhere after taking the hold (a refused drain, a
+      # missing account); the trap releases it so the running controller admits
+      # jobs again. The drain replaces a hold an activation killed outright left.
       system.activationScripts.preActivation.text = lib.mkBefore ''
+        homelab_runner_release_hold() {
+          if [ -e '${controlDirectory}/hold.json' ]; then
+            '${package}/bin/homelab-runner' release --state-directory '${stateDirectory}' --control-directory '${controlDirectory}'
+          fi
+        }
+        trap homelab_runner_release_hold EXIT
         if /bin/launchctl print system/org.nixos.homelab-runner >/dev/null 2>&1; then
           '${package}/bin/homelab-runner' drain --state-directory '${stateDirectory}' --control-directory '${controlDirectory}' --timeout-seconds 7800
         elif [ -e '${stateDirectory}/journal.json' ]; then
@@ -183,9 +192,7 @@ in
         fi
       '';
       system.activationScripts.postActivation.text = lib.mkAfter ''
-        if [ -e '${controlDirectory}/hold.json' ]; then
-          '${package}/bin/homelab-runner' release --state-directory '${stateDirectory}' --control-directory '${controlDirectory}'
-        fi
+        homelab_runner_release_hold
       '';
       assertions = [
         {

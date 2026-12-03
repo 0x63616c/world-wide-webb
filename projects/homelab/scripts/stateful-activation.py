@@ -49,6 +49,13 @@ PENPOT_CONTAINERS = {
     "penpot-penpot-valkey-1",
 }
 PENPOT_VOLUMES = ("penpot_assets", "penpot_postgres", "penpot_valkey")
+NIX_ENV = "/nix/var/nix/profiles/default/bin/nix-env"
+# activate's preActivation waits up to 7800 s for the runner controller to drain
+# (modules/runners.nix). Outlasting it lets that wait end on its own terms and
+# release its hold, instead of being killed with the hold left behind.
+ACTIVATE_TIMEOUT = 10800
+# A plan with none of these touches no service, so its activation can be retried.
+SERVICE_WORK = ("backup", "retire", "reconcile", "health")
 
 
 def retire_penpot(log):
@@ -197,21 +204,79 @@ def activate(candidate, previous, fd, token, log):
         "HOMELAB_OPERATION_FD": str(fd),
         "HOMELAB_TRANSACTION": token,
     }
-    run(
-        ["/nix/var/nix/profiles/default/bin/nix-env", "--profile", str(PROFILE), "--set", str(candidate)],
-        env,
-        log,
-        timeout=180,
-    )
-    run([str(candidate / "activate-user")], env, log)
     # Generated activate has an `env -i` shebang. Invoke its pinned interpreter
     # directly to preserve only our explicitly constructed transaction context.
     interpreter = (candidate / "activate").read_text().splitlines()[0].split()[-1]
     if not interpreter.startswith("/nix/store/") or not interpreter.endswith("/bin/bash"):
         raise ValueError("Unexpected activation interpreter")
-    run([interpreter, str(candidate / "activate")], env, log)
+    run(set_profile(candidate), env, log, timeout=180)
+    try:
+        run([str(candidate / "activate-user")], env, log)
+        run([interpreter, str(candidate / "activate")], env, log, timeout=ACTIVATE_TIMEOUT)
+    except BaseException:
+        # activate switches /run/current-system as its last step. Until then the
+        # host still runs the previous generation, and booting must keep it.
+        if CURRENT.resolve(strict=True) == previous:
+            run(set_profile(previous), env, log, timeout=180)
+            log.write("Activation failed before switching systems; the boot profile is the running system again.\n")
+        raise
     if restart_ha:
         ensure_ha_launchers()
+
+
+def set_profile(system):
+    return [NIX_ENV, "--profile", str(PROFILE), "--set", str(system)]
+
+
+def restore_profile(previous):
+    subprocess.run(
+        set_profile(previous), check=True, timeout=180, stdin=subprocess.DEVNULL, capture_output=True, cwd="/"
+    )
+
+
+def release_unswitched_activation(root=ROOT, current=CURRENT, profile=PROFILE, restore=restore_profile):
+    """Release a failed activation that switched nothing and had no service work.
+
+    Such a failure (a refused runner drain, a missing account) leaves the host on the previous
+    generation with nothing to recover, so the next update may retry it. The boot profile is
+    pointed back at the running system if the failure left it on the candidate (activation was
+    killed), and the journal is kept as transaction-failed-ID. A plan that backs up, retires or
+    reconciles services keeps its journal for a person, as does one whose system did switch.
+    """
+    journal = root / "transaction"
+    if not journal.exists():
+        return None
+    descriptor = os.open(root / "operation.lock", os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        # The inherited lock admits the journal; a live transaction still holds the flock.
+        with locks.operation_lock(root, inherited_fd=descriptor):
+            info = journal.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise RuntimeError("Unsafe transaction journal")
+            record = json.loads(journal.read_text())
+            plan = record.get("plan")
+            if (
+                record.get("phase") != "activation"
+                or not re.fullmatch(r"[a-f0-9]{32}", str(record.get("id")))
+                or not isinstance(plan, dict)
+                or any(plan.get(work) != [] for work in SERVICE_WORK)
+            ):
+                return None
+            previous, candidate = Path(record["previous"]), Path(record["candidate"])
+            if current.resolve(strict=True) != previous:
+                return None
+            boot = profile.resolve(strict=True)
+            if boot == candidate:
+                restore(previous)
+            elif boot != previous:
+                return None
+            archive = root / ("transaction-failed-" + record["id"])
+            os.link(journal, archive, follow_symlinks=False)
+            durable.sync_directory(root)
+            durable.remove(journal)
+            return archive
+    finally:
+        os.close(descriptor)
 
 
 def transaction(
@@ -447,6 +512,8 @@ def main():
     locks.initialize(ROOT)
     if release_verified_backup_stage():
         print("Released a backup-stage transaction verified off-host; continuing.", file=sys.stderr)
+    if release_unswitched_activation():
+        print("Released a failed activation that switched nothing and had no service work; retrying.", file=sys.stderr)
     # Detach from Comin's process group. Its launchd job also abandons child
     # process groups so an updater replacement cannot kill this lock owner.
     try:
