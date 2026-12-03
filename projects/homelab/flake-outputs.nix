@@ -340,6 +340,7 @@ in
           package: (package.name or "") == "homelab-host-runners-register"
         ) (throw "homelab-host-runners-register is not installed") book.environment.systemPackages;
         prune = book.system.build.hostRunnerPrune;
+        workFolder = book.system.build.hostRunnerWorkFolder;
         prunePlist =
           pkgs.writeText "homelab-host-runners-prune.plist"
             book.environment.launchDaemons."org.nixos.homelab-host-runners-prune.plist".text;
@@ -412,6 +413,70 @@ in
           if /usr/bin/grep -q /var/lib/_hostrunner "$common"; then exit 1; fi
         done
         if /usr/bin/grep -q /var/lib/_hostrunner ${register}/bin/homelab-host-runners-register; then exit 1; fi
+
+        # The runners live under the real /private/var, never the /var symlink:
+        # checkout's token reaches git through an includeIf on the gitdir, and
+        # git matches it against the real path.
+        for start in ${lib.concatMapStringsSep " " start names}; do
+          common="$(/usr/bin/grep -o '/nix/store/[^ ]*-homelab-host-runners-common.sh' "$start")"
+          /usr/bin/grep -qx 'state=/private/var/lib/homelab-host-runners' "$common"
+          pruned="$(/usr/bin/grep -o '/nix/store/[^ <]*-homelab-host-runners-prune-logged' ${prunePlist})"
+          for script in "$start" "$common" ${register}/bin/homelab-host-runners-register "$pruned"; do
+            if /usr/bin/sed 's#/private/var/lib/homelab-host-runners##g' "$script" | /usr/bin/grep -q /var/lib/homelab-host-runners; then
+              echo "$script names the runners' directory through the /var symlink" >&2
+              exit 1
+            fi
+          done
+        done
+
+        # A registration made under /var is pointed at the real work directory,
+        # keeping its other settings, owner and mode; a current one is left alone.
+        mkdir registered
+        printf '\xef\xbb\xbf{"agentName":"vov-1","workFolder":"/var/lib/homelab-host-runners/vov-1/work"}' >registered/.runner
+        chmod 0440 registered/.runner
+        ${pkgs.python3}/bin/python3 ${workFolder} registered/.runner "$PWD/registered/work" >placed.out
+        /usr/bin/grep -q 'work folder is' placed.out
+        ${pkgs.jq}/bin/jq -e --arg work "$PWD/registered/work" \
+          '.workFolder == $work and .agentName == "vov-1"' registered/.runner
+        test "$(/usr/bin/stat -f %Lp registered/.runner)" = 440
+        ${pkgs.python3}/bin/python3 ${workFolder} registered/.runner "$PWD/registered/work" >unchanged.out
+        test ! -s unchanged.out
+
+        # The new registration reaches the disk before it replaces the old one,
+        # and the rename before the script returns; a rewrite that fails leaves
+        # the old registration and no partial file beside it.
+        mkdir durable
+        printf '{"agentName":"vov-2","workFolder":"/var/lib/homelab-host-runners/vov-2/work"}' >durable/.runner
+        cat >record.py <<'EOF'
+        import os, runpy, stat, sys
+
+        calls = []
+        fsync, replace = os.fsync, os.replace
+        def record_fsync(descriptor):
+            calls.append("directory" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
+            fsync(descriptor)
+        def record_replace(source, target):
+            calls.append("replace")
+            if os.environ.get("FAIL_REPLACE"):
+                raise OSError("replace failed")
+            replace(source, target)
+        os.fsync, os.replace = record_fsync, record_replace
+        sys.argv = sys.argv[1:]
+        try:
+            runpy.run_path(sys.argv[0], run_name="__main__")
+        finally:
+            print(" ".join(calls))
+        EOF
+        cp durable/.runner original.runner
+        if FAIL_REPLACE=1 ${pkgs.python3}/bin/python3 record.py ${workFolder} durable/.runner "$PWD/durable/work" >failed.out 2>&1; then
+          echo "a failed replace was reported as success" >&2
+          exit 1
+        fi
+        cmp durable/.runner original.runner
+        test "$(ls -A durable)" = .runner
+        ${pkgs.python3}/bin/python3 record.py ${workFolder} durable/.runner "$PWD/durable/work" >durable.out
+        test "$(/usr/bin/tail -n 1 durable.out)" = "file replace directory"
+        test "$(ls -A durable)" = .runner
 
         # The runners' secrets file holds only the declared files' keys, so
         # nothing undeclared rides along in it.
