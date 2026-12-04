@@ -776,8 +776,12 @@ in
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/feature GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/testflight.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         # The App Store build workflow is held to the same: main, by hand, in
-        # vov, started from itself.
+        # vov, started from itself. pull_request_target runs on main's ref with a
+        # pull request's event, and called as a reusable workflow its jobs carry
+        # the caller's GITHUB_WORKFLOW_REF, even on main by hand.
         refused "$main" "$build" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
+        refused "$main" "$build" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
         refused "$main" "$build" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
         refused "$main" "$build" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/ios-build.yml@refs/heads/feature GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
