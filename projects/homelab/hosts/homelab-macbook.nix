@@ -103,7 +103,10 @@
     runnerGroup = "vov-testflight";
     labels = [ "vov-macos-release" ];
     ref = "refs/heads/main";
-    workflow = ".github/workflows/testflight.yml";
+    workflows = [
+      ".github/workflows/testflight.yml"
+      ".github/workflows/ios-build.yml"
+    ];
     events = [
       "schedule"
       "workflow_dispatch"
