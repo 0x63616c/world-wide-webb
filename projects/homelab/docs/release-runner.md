@@ -22,8 +22,8 @@ Three guards, each enough on its own for a pull request:
 - **An organization runner group, `vov-testflight`.** The runner joins it, not
   the repository's default runners. GitHub sends the group's runners only jobs
   of `Virtual-Outfit-Vault/vov` (`visibility: selected`, no public
-  repositories) whose workflow is `.github/workflows/testflight.yml` on
-  `refs/heads/main` (`restricted_to_workflows`). A workflow in a pull request
+  repositories) whose workflow is `.github/workflows/testflight.yml` or
+  `.github/workflows/ios-build.yml` on `refs/heads/main` (`restricted_to_workflows`). A workflow in a pull request
   that asks for the label stays queued. Workflow restrictions need GitHub
   Enterprise (or Team for public repositories); the organization's Enterprise
   plan is a trial until 2026-12-31, and on Team GitHub drops the restriction
@@ -33,14 +33,17 @@ Three guards, each enough on its own for a pull request:
   `GITHUB_REPOSITORY` is `Virtual-Outfit-Vault/vov`, `GITHUB_REF` is
   `refs/heads/main`, `GITHUB_EVENT_NAME` is `schedule` or
   `workflow_dispatch`, and `GITHUB_WORKFLOW_REF` is
-  `Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main`.
+  `Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main`
+  (the scheduled Staging build) or
+  `Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main`
+  (the production app's hand-started Build, vov TCKT-358).
   Those come from GitHub's job message, which a workflow cannot set. So
   `pull_request`, `pull_request_target` (whose ref is main but whose event is
   not allowed), a push, a dispatch of another branch, any other workflow on main,
-  and `testflight.yml` called as a reusable workflow from another (its jobs
+  and either workflow called as a reusable workflow from another (its jobs
   carry the caller's `GITHUB_WORKFLOW_REF`) all fail at "Set up runner" with an
   error naming this page. The flake check runs the hook against each of them.
-  This pin is what keeps the runner to the one workflow once the group's
+  This pin is what keeps the runner to its two workflows once the group's
   restriction goes with the Enterprise trial.
 
 The group is not in code: it was made through GitHub's API on 2026-12-03, as
@@ -49,14 +52,18 @@ organization **Self-hosted runners** permission. Once an owner grants that
 permission, the group becomes a resource of that unit with an import block.
 GitHub refuses a workflow restriction naming a file that isn't on the ref yet,
 so until vov's `testflight.yml` lands (vov #359) the group names
-`ios.yml@refs/heads/main`, which never asks for this label. **Merging vov #359
-has one more step**, by an owner, right after it lands: point the group at the
-real workflow, then read it back.
+`ios.yml@refs/heads/main`, which never asks for this label. **Each workflow
+landing in vov has one more step**, by an owner, right after it lands: point
+the group at the workflows on main, then read it back. Once `testflight.yml`
+(vov #359) and `ios-build.yml` (vov TCKT-358) are both on main the group lists
+both; the call replaces the list, so it always names every one (before
+TCKT-358 lands, drop the `ios-build.yml` line).
 
 ```sh
 gh api -X PATCH orgs/Virtual-Outfit-Vault/actions/runner-groups/4 --input - <<'EOF'
 {"restricted_to_workflows": true,
- "selected_workflows": ["Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main"]}
+ "selected_workflows": ["Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main",
+                        "Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main"]}
 EOF
 gh api orgs/Virtual-Outfit-Vault/actions/runner-groups/4 --jq '.selected_workflows'
 ```

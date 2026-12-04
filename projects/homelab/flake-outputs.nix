@@ -689,7 +689,11 @@ in
       assert !(lib.any (lib.hasPrefix "release-runner-") (readableBy "_hostrunner" book.sops.secrets));
       assert release.repository == "Virtual-Outfit-Vault/vov" && release.runnerGroup == "vov-testflight";
       assert release.labels == [ "vov-macos-release" ] && release.ref == "refs/heads/main";
-      assert release.workflow == ".github/workflows/testflight.yml";
+      assert
+        release.workflows == [
+          ".github/workflows/testflight.yml"
+          ".github/workflows/ios-build.yml"
+        ];
       assert
         release.events == [
           "schedule"
@@ -748,7 +752,7 @@ in
             echo "the hook let through: $*" >&2
             exit 1
           fi
-          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch of Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main' "$TMPDIR/out"
+          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch of Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main or Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main, not' "$TMPDIR/out"
         }
 
         # A pull request, a push, another ref or repository, and a job with no
@@ -756,6 +760,7 @@ in
         main="GITHUB_REPOSITORY=Virtual-Outfit-Vault/vov"
         workflows=Virtual-Outfit-Vault/vov/.github/workflows
         testflight="GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/main"
+        build="GITHUB_WORKFLOW_REF=$workflows/ios-build.yml@refs/heads/main"
         refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
         refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
         refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
@@ -770,6 +775,18 @@ in
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/feature GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/testflight.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
+        # The App Store build workflow is held to the same: main, by hand, in
+        # vov, started from itself. pull_request_target runs on main's ref with a
+        # pull request's event, and called as a reusable workflow its jobs carry
+        # the caller's GITHUB_WORKFLOW_REF, even on main by hand.
+        refused "$main" "$build" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
+        refused "$main" "$build" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        refused "$main" "$build" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" "$build" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/ios-build.yml@refs/heads/feature GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/ios-build.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/ios-build.yaml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         test ! -e "$STUB/argv"
 
@@ -816,6 +833,12 @@ in
         test "$(cat "$HOME/.vov-release-keychain-password")" = "$password"
         /usr/bin/grep -qxF "set-key-partition-list -S apple-tool:,apple:,codesign: -s -k $password $keychain" "$STUB/stdin"
         if /usr/bin/grep -q 'no signing key' "$TMPDIR/out"; then exit 1; fi
+
+        # A hand-started App Store build on main is let through to the same
+        # keychain.
+        job "$main" "$build" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        test "$(/usr/bin/grep -c '^create-keychain ' "$STUB/stdin")" = 1
+        test "$(/usr/bin/grep -c '^unlock-keychain ' "$STUB/stdin")" = 3
 
         # A keychain that won't unlock fails the job.
         echo wrong >"$HOME/.vov-release-keychain-password"

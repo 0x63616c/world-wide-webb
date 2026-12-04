@@ -80,7 +80,7 @@ let
 
   # The runner's job-started hook (ACTIONS_RUNNER_HOOK_JOB_STARTED): runs before
   # any step and fails the job unless it is one of the allowed events on the
-  # allowed ref of the one repository, in the one workflow at that ref.
+  # allowed ref of the one repository, in one of the allowed workflows at that ref.
   # GITHUB_WORKFLOW_REF names the workflow the run started from, a caller's for
   # a reusable workflow, so the workflow called from any other is refused too.
   # GITHUB_* come from GitHub's job message; a workflow cannot set them. It also
@@ -88,7 +88,7 @@ let
   # password, is open to anyone else. Then it readies the keychain. Its name
   # ends in .sh: the runner refuses a hook whose path does not end in .sh, .ps1
   # or .js.
-  workflowRef = "${cfg.repository}/${cfg.workflow}@${cfg.ref}";
+  workflowRefs = map (workflow: "${cfg.repository}/${workflow}@${cfg.ref}") cfg.workflows;
   jobStarted =
     { security }:
     pkgs.writeShellScript "homelab-release-runner-job-started.sh" ''
@@ -96,14 +96,17 @@ let
       allowed() {
         [ "''${GITHUB_REPOSITORY:-}" = ${lib.escapeShellArg cfg.repository} ] || return 1
         [ "''${GITHUB_REF:-}" = ${lib.escapeShellArg cfg.ref} ] || return 1
-        [ "''${GITHUB_WORKFLOW_REF:-}" = ${lib.escapeShellArg workflowRef} ] || return 1
+        case "''${GITHUB_WORKFLOW_REF:-}" in
+          ${lib.concatMapStringsSep " | " lib.escapeShellArg workflowRefs}) ;;
+          *) return 1 ;;
+        esac
         case "''${GITHUB_EVENT_NAME:-}" in
           ${lib.concatStringsSep " | " cfg.events}) return 0 ;;
         esac
         return 1
       }
       if ! allowed; then
-        echo "::error::this runner takes only ${lib.concatStringsSep " and " cfg.events} of ${workflowRef}, not ''${GITHUB_EVENT_NAME:-?} of ''${GITHUB_WORKFLOW_REF:-?} on ''${GITHUB_REF:-?} of ''${GITHUB_REPOSITORY:-?} (homelab docs/release-runner.md)"
+        echo "::error::this runner takes only ${lib.concatStringsSep " and " cfg.events} of ${lib.concatStringsSep " or " workflowRefs}, not ''${GITHUB_EVENT_NAME:-?} of ''${GITHUB_WORKFLOW_REF:-?} on ''${GITHUB_REF:-?} of ''${GITHUB_REPOSITORY:-?} (homelab docs/release-runner.md)"
         exit 1
       fi
       if [ "$(/usr/bin/stat -f %Lp "$HOME")" != 700 ]; then
@@ -265,7 +268,7 @@ in
     };
     runnerGroup = lib.mkOption {
       type = lib.types.strMatching "[a-z0-9-]+";
-      description = "The organization runner group it joins, which GitHub limits to the repository and its release workflow on ref.";
+      description = "The organization runner group it joins, which GitHub limits to the repository and its release workflows on ref.";
     };
     labels = lib.mkOption {
       type = lib.types.nonEmptyListOf (lib.types.strMatching "[a-z0-9-]+");
@@ -275,9 +278,11 @@ in
       type = lib.types.strMatching "refs/heads/[A-Za-z0-9_./-]+";
       description = "The only ref whose jobs the job-started hook lets run.";
     };
-    workflow = lib.mkOption {
-      type = lib.types.strMatching "\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml";
-      description = "The only workflow file of the repository whose jobs the job-started hook lets run, as it is at ref (GITHUB_WORKFLOW_REF).";
+    workflows = lib.mkOption {
+      type = lib.types.nonEmptyListOf (
+        lib.types.strMatching "\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml"
+      );
+      description = "The only workflow files of the repository whose jobs the job-started hook lets run, as they are at ref (GITHUB_WORKFLOW_REF).";
     };
     events = lib.mkOption {
       type = lib.types.nonEmptyListOf (
