@@ -711,10 +711,11 @@ in
         test "$(/usr/bin/plutil -extract KeepAlive raw -o - ${plist})" = true
 
         # The runner runs as _vovrelease in its own launchd domain, with the
-        # job-started hook, the slot and the paths of its two files.
+        # job-started hook, the slot and the paths of its two files. The hook's
+        # path ends in .sh, as the runner refuses any other.
         /usr/bin/grep -q 'launchctl asuser 454 /usr/bin/sudo -u _vovrelease /usr/bin/env -i' ${start}
         /usr/bin/grep -q 'HOME=/var/lib/_vovrelease ' ${start}
-        /usr/bin/grep -Eq 'ACTIONS_RUNNER_HOOK_JOB_STARTED=/nix/store/[^ ]+-homelab-release-runner-job-started ' ${start}
+        /usr/bin/grep -Eq 'ACTIONS_RUNNER_HOOK_JOB_STARTED=/nix/store/[^ ]+-homelab-release-runner-job-started\.sh ' ${start}
         /usr/bin/grep -q "SOPS_AGE_KEY_FILE=${ageKey}" ${start}
         /usr/bin/grep -q 'VOV_SLOT=3' ${start}
         # Root closes the user's home, which holds the keychain, before the

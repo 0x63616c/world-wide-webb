@@ -85,11 +85,13 @@ let
   # a reusable workflow, so the workflow called from any other is refused too.
   # GITHUB_* come from GitHub's job message; a workflow cannot set them. It also
   # refuses to run while the user's home, which holds the keychain and its
-  # password, is open to anyone else. Then it readies the keychain.
+  # password, is open to anyone else. Then it readies the keychain. Its name
+  # ends in .sh: the runner refuses a hook whose path does not end in .sh, .ps1
+  # or .js.
   workflowRef = "${cfg.repository}/${cfg.workflow}@${cfg.ref}";
   jobStarted =
     { security }:
-    pkgs.writeShellScript "homelab-release-runner-job-started" ''
+    pkgs.writeShellScript "homelab-release-runner-job-started.sh" ''
       set -euo pipefail
       allowed() {
         [ "''${GITHUB_REPOSITORY:-}" = ${lib.escapeShellArg cfg.repository} ] || return 1
