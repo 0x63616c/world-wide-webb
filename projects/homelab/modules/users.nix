@@ -11,7 +11,8 @@ let
     _runner = 451;
   }
   // lib.optionalAttrs config.homelab.monitoring.agent.enable { _monitor = 452; }
-  // lib.optionalAttrs config.homelab.hostRunners.enable { _hostrunner = 453; };
+  // lib.optionalAttrs config.homelab.hostRunners.enable { _hostrunner = 453; }
+  // lib.optionalAttrs config.homelab.releaseRunner.enable { _vovrelease = 454; };
   managedUsers = lib.genAttrs config.users.knownUsers (name: config.users.users.${name}.uid);
   checkIdentity = entry: field: name: id: ''
     /usr/bin/dscl . -list /${entry} ${field} | /usr/bin/awk '$2 == ${toString id} && $1 != "${name}" { bad=1 } END { exit bad }' || {

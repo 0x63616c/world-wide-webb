@@ -68,7 +68,9 @@ Tart guest would need all three in a pinned image; the host already has them.
   next one (vov relies on this for warm build caches), and a job can read the
   runners' credentials and change what later jobs, including `main`'s, start
   from. vov is private and only its collaborators' pull requests run; anything
-  that would need a stronger boundary belongs in a Tart guest instead.
+  that would need a stronger boundary belongs in a Tart guest instead. vov's
+  signed TestFlight builds run on the [release runner](release-runner.md) as
+  another user, so no pull request reaches the signing key.
 
 ## Registration
 
