@@ -31,18 +31,22 @@ Three guards, each enough on its own for a pull request:
 - **A job-started hook** (`ACTIONS_RUNNER_HOOK_JOB_STARTED`). Before any step
   of every job, as the runner user, it fails the job unless
   `GITHUB_REPOSITORY` is `Virtual-Outfit-Vault/vov`, `GITHUB_REF` is
-  `refs/heads/main`, `GITHUB_EVENT_NAME` is `schedule` or
+  `refs/heads/main`, `GITHUB_EVENT_NAME` is `push`, `schedule` or
   `workflow_dispatch`, and `GITHUB_WORKFLOW_REF` is
   `Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main`
-  (the scheduled Staging build) or
+  (the Staging build on every merge to main, vov TCKT-451) or
   `Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main`
   (the production app's hand-started Build, vov TCKT-358).
-  Those come from GitHub's job message, which a workflow cannot set. So
+  Those come from GitHub's job message, which a workflow cannot set. A push's
+  `GITHUB_REF` is the branch or tag pushed, so only a push to main passes. So
   `pull_request`, `pull_request_target` (whose ref is main but whose event is
-  not allowed), a push, a dispatch of another branch, any other workflow on main,
-  and either workflow called as a reusable workflow from another (its jobs
-  carry the caller's `GITHUB_WORKFLOW_REF`) all fail at "Set up runner" with an
-  error naming this page. The flake check runs the hook against each of them.
+  not allowed), a push to any other branch or a tag, a dispatch of another
+  branch, any other workflow on main, and either workflow called as a reusable
+  workflow from another (its jobs carry the caller's `GITHUB_WORKFLOW_REF`) all
+  fail at "Set up runner" with an error naming this page. The flake check runs
+  the hook against each of them. The events are the runner's, not each
+  workflow's: `ios-build.yml` runs only by hand because it has no other
+  trigger, and giving it one is a reviewed change on main.
   This pin is what keeps the runner to its two workflows once the group's
   restriction goes with the Enterprise trial.
 

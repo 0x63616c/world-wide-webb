@@ -696,6 +696,7 @@ in
         ];
       assert
         release.events == [
+          "push"
           "schedule"
           "workflow_dispatch"
         ];
@@ -752,18 +753,23 @@ in
             echo "the hook let through: $*" >&2
             exit 1
           fi
-          /usr/bin/grep -qF '::error::this runner takes only schedule and workflow_dispatch of Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main or Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main, not' "$TMPDIR/out"
+          /usr/bin/grep -qF '::error::this runner takes only push and schedule and workflow_dispatch of Virtual-Outfit-Vault/vov/.github/workflows/testflight.yml@refs/heads/main or Virtual-Outfit-Vault/vov/.github/workflows/ios-build.yml@refs/heads/main, not' "$TMPDIR/out"
         }
 
-        # A pull request, a push, another ref or repository, and a job with no
-        # event are refused before the keychain is touched.
+        # A pull request, a push to another branch or a tag, another ref or
+        # repository, and a job with no event are refused before the keychain is
+        # touched.
         main="GITHUB_REPOSITORY=Virtual-Outfit-Vault/vov"
         workflows=Virtual-Outfit-Vault/vov/.github/workflows
         testflight="GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/main"
         build="GITHUB_WORKFLOW_REF=$workflows/ios-build.yml@refs/heads/main"
         refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
         refused "$main" "$testflight" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
-        refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/mainline
+        refused "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v1
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/feature GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature
+        refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/testflight.yml@refs/heads/main GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
         refused "$main" "$testflight" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
         refused "$main" "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/mainline
         refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other "$testflight" GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
@@ -772,6 +778,8 @@ in
         # reusable workflow (its jobs carry the caller's GITHUB_WORKFLOW_REF), the
         # file at another ref or in another repository, and a job naming none.
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/deploy.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/deploy.yml@refs/heads/main GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/testflight.yml@refs/heads/feature GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/testflight.yml@refs/heads/main GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
@@ -782,7 +790,7 @@ in
         refused "$main" "$build" GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge
         refused "$main" "$build" GITHUB_EVENT_NAME=pull_request_target GITHUB_REF=refs/heads/main
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/caller.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
-        refused "$main" "$build" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        refused "$main" "$build" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feature
         refused "$main" "$build" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/feature
         refused "$main" GITHUB_WORKFLOW_REF=$workflows/ios-build.yml@refs/heads/feature GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
         refused GITHUB_REPOSITORY=Virtual-Outfit-Vault/other GITHUB_WORKFLOW_REF=Virtual-Outfit-Vault/other/.github/workflows/ios-build.yml@refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
@@ -839,6 +847,11 @@ in
         job "$main" "$build" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
         test "$(/usr/bin/grep -c '^create-keychain ' "$STUB/stdin")" = 1
         test "$(/usr/bin/grep -c '^unlock-keychain ' "$STUB/stdin")" = 3
+
+        # So is the Staging build a merge to main starts.
+        job "$main" "$testflight" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+        test "$(/usr/bin/grep -c '^create-keychain ' "$STUB/stdin")" = 1
+        test "$(/usr/bin/grep -c '^unlock-keychain ' "$STUB/stdin")" = 4
 
         # A keychain that won't unlock fails the job.
         echo wrong >"$HOME/.vov-release-keychain-password"
