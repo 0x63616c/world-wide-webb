@@ -56,7 +56,7 @@ aes-gcm = { version = "=0.11.0", default-features = false, features = [
   "zeroize"
 ] }
 hmac = "=0.13.0"
-rsa = { version = "=0.9.10", default-features = false, features = ["sha2"] }
+rsa = { version = "=0.10.0", default-features = false, features = ["sha2"] }
 sha2_10 = { package = "sha2", version = "=0.10.9", default-features = false, features = [
   "oid"
 ] }
