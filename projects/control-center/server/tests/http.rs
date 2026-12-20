@@ -1221,12 +1221,17 @@ async fn wall_switch_gestures_follow_settings_and_log_every_flip() {
             .await
             .unwrap()
     };
+    let base = chrono::Utc::now() - chrono::Duration::seconds(10);
+    let ts = |ms: i64| {
+        (base + chrono::Duration::milliseconds(ms))
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+    };
     let flips = [
-        sample(false, "2026-11-07T10:00:00Z"),
-        sample(true, "2026-11-07T10:00:01Z"),
-        sample(false, "2026-11-07T10:00:01.300000Z"),
-        sample(true, "2026-11-07T10:00:01.700000Z"),
-        sample(false, "2026-11-07T10:00:05Z"),
+        sample(false, &ts(0)),
+        sample(true, &ts(1_000)),
+        sample(false, &ts(1_300)),
+        sample(true, &ts(1_700)),
+        sample(false, &ts(5_000)),
     ];
     let mut input = SwitchInput::new(Switch::Bedroom);
     input
