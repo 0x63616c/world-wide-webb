@@ -154,7 +154,8 @@ struct CardinalClockDial: View {
                         y: face.minY + face.height * 0.07)
                     if let weather {
                         complication(
-                            "H:\(weather.high) L:\(weather.low)", layout: layout, alignment: .trailing,
+                            "H:\(weather.high) L:\(weather.low) C:\(weather.temperature)", layout: layout,
+                            alignment: .trailing,
                             y: face.minY + face.height * 0.915)
                     }
                     complication(

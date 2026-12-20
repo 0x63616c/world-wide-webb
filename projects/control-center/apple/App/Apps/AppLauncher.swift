@@ -20,8 +20,12 @@ struct AppLauncher: View {
             let iconFrameSide = layout.iconFrameSide
             let iconSide = iconFrameSide * 0.9
             let headerInset = layout.headerInset
-            let profileFitsBesideGrid = contentInsets.trailing >= PanelProfileSelector.avatarSide + 16
-            let firstRowTop = headerInset + (profileFitsBesideGrid ? 0 : PanelProfileSelector.avatarSide + 24)
+            let profileFitsBesideGrid = PanelTrailingRail.fits(
+                contentInsets: contentInsets, itemSide: PanelProfileSelector.avatarSide)
+            let firstRowTop =
+                profileFitsBesideGrid
+                ? max(headerInset, layout.rowSpacing + (contentInsets.top == 0 ? LauncherGlassSurface.edgeInset : 0))
+                : headerInset + PanelProfileSelector.avatarSide + 24
             ScrollView(.vertical) {
                 GlassEffectContainer(spacing: 32) {
                     LazyVGrid(

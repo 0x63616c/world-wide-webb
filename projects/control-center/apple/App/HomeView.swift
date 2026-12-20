@@ -377,6 +377,10 @@ struct HomeView: View {
         AppCanvasPage(fullBleed: app.route == .feature(.climate)) {
             appContent(app)
         }
+        .overlay {
+            PanelTrailingRailBackButton(
+                back: home, label: app.route == .photoBooth ? "Close Photo Booth" : "Close")
+        }
     }
     private func appContent(_ app: PanelAppDefinition) -> some View {
         VStack(spacing: 0) {
@@ -599,13 +603,22 @@ struct AccessoryFace: View {
 }
 
 /// Shown on launch until the first weather response picks the day or night clock face: the shared
-/// studio splash (`packages/StudioSplash`) with a random loading bar, 6 points per art pixel.
+/// studio splash (`packages/StudioSplash`) with a random loading bar, scaled to whole points per
+/// art pixel and centered on the full display so narrow or side-railed screens never crop it.
 private struct PanelSplash: View {
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            StudioSplash(pixel: 6)
+        GeometryReader { proxy in
+            let layout = SplashSheets.shared.manifest.layout
+            let maxPixelX = floor((proxy.size.width - 80) / CGFloat(layout.width))
+            let maxPixelY = floor((proxy.size.height - 80) / CGFloat(layout.height))
+            let pixel = min(6, max(1, min(maxPixelX, maxPixelY)))
+            ZStack {
+                Color.black
+                StudioSplash(pixel: pixel)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .ignoresSafeArea()
     }
 }
 
