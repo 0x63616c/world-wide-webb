@@ -414,12 +414,17 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
     let map: HashMap<_, _> = old.iter().map(|r| (r.entity_id.as_str(), r)).collect();
     let prefs = preferences(&s).await?;
     let mut group = "lamps";
+    let mut only_on = false;
     let mut on = None;
     let mut color: Option<Vec<Value>> = None;
     let mut brightness = None;
     let mut clear = false;
     let mut pref = None;
     let mut mode_pref = None;
+    let any_lamp_on = old
+        .iter()
+        .filter(|r| r.entity_id.starts_with("light."))
+        .any(|r| effective(r).is_ok_and(|l| l.on));
     match c {
         Command::Toggle { ref key, on: value } => {
             if ![
@@ -457,7 +462,7 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
                 }
                 _ => return Err(ApiError::bad("Invalid scene")),
             });
-            on = Some(true);
+            only_on = true;
             clear = true;
         }
         Command::Color { ref slot, ref hex } => {
@@ -475,18 +480,15 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
             let rgb = self::hex(value)?;
             pref = Some((format!("color:{slot}"), value.to_lowercase()));
             color = Some(vec![json!({"xy":xy(rgb)}); 8]);
-            on = Some(true);
+            only_on = true;
             clear = true;
         }
         Command::WhiteKelvin { kelvin: value } => {
             let value = value.clamp(2000, 6500);
             pref = Some(("white:kelvin".into(), value.to_string()));
-            if old
-                .iter()
-                .filter(|r| r.entity_id.starts_with("light."))
-                .any(|r| effective(r).is_ok_and(|l| l.on))
-            {
+            if any_lamp_on {
                 color = Some(vec![json!({"kelvin":value}); 8]);
+                only_on = true;
                 clear = true;
             }
         }
@@ -495,7 +497,11 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
                 return Err(ApiError::bad("Invalid brightness"));
             }
             brightness = Some((pct as f64 / 100.0 * 255.0).round());
-            on = Some(pct > 0);
+            only_on = true;
+            if pct == 0 {
+                on = Some(false);
+                clear = true;
+            }
         }
         Command::Mode {
             ref mode,
@@ -508,9 +514,8 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
             {
                 return Err(ApiError::bad("Invalid mode"));
             }
-            mode_pref = Some((mode.as_str(), speed.as_deref().unwrap_or("medium")));
-            if mode == "party" {
-                on = Some(true);
+            if mode == "none" || any_lamp_on {
+                mode_pref = Some((mode.as_str(), speed.as_deref().unwrap_or("medium")));
             }
         }
         Command::Fan { .. } => unreachable!(),
@@ -537,6 +542,9 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
         {
             let old = map.get(e.entity).ok_or_else(unavailable)?;
             let mut v = effective(old)?;
+            if only_on && !v.on {
+                continue;
+            }
             if let Some(on) = on {
                 v.on = on;
             }

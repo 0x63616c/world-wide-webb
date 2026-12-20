@@ -221,22 +221,28 @@ import PanelKit
             if !lamps.anyOn { lamps.party = .off }
         case .brightness(let pct):
             lamps.brightness = pct
-            lamps.on = Array(repeating: true, count: 8)
+            if pct == 0 {
+                lamps.on = Array(repeating: false, count: 8)
+                lamps.party = .off
+            }
         case .kelvin(let kelvin):
             lamps.kelvin = kelvin
             if lamps.anyOn { applyScene(.white, to: &lamps) }
-        case .scene(let scene): applyScene(scene, to: &lamps)
+        case .scene(let scene):
+            if lamps.anyOn { applyScene(scene, to: &lamps) }
         case .color(let slot, let hex):
             guard let index = Self.slots.firstIndex(of: slot) else { return }
             if let hex { lamps.colors[index] = hex.lowercased() }
-            lamps.on = Array(repeating: true, count: 8)
-            lamps.brightness = 100
-            lamps.activeColor = index
-            lamps.scene = "Custom \(index + 1)"
-            lamps.party = .off
+            if lamps.anyOn {
+                lamps.activeColor = index
+                lamps.scene = "Custom \(index + 1)"
+                lamps.party = .off
+            }
         case .party(let speed):
-            lamps.party = speed
-            lamps.activeColor = nil
+            if speed == .off || lamps.anyOn {
+                lamps.party = speed
+                lamps.activeColor = nil
+            }
         }
     }
 
@@ -244,7 +250,6 @@ import PanelKit
         lamps.scene = scene.rawValue.capitalized
         lamps.activeColor = nil
         lamps.party = .off
-        lamps.on = Array(repeating: true, count: 8)
         if scene == .red { lamps.brightness = 100 }
     }
 

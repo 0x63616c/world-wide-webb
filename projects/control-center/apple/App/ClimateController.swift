@@ -9,6 +9,7 @@ struct ClimateController: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
     private var climate: ClimateState { store.climate }
+    private var fanSetOn: Bool { climate.selectedFanMode == "on" || (climate.selectedFanMode == nil && climate.fanOn) }
     private var levelColor: Color {
         switch climate.mode {
         case .cool: .cyan
@@ -54,6 +55,18 @@ struct ClimateController: View {
                     }
                 }
             }.background { Color(white: 0.055).ignoresSafeArea() }
+                .overlay(alignment: .bottomLeading) {
+                    if fanSetOn {
+                        FanSymbol(on: true)
+                            .font(.title3.weight(.medium))
+                            .frame(width: 52, height: 52)
+                            .glassEffect(.regular, in: .circle)
+                            .accessibilityLabel("Fan on")
+                            .accessibilityIdentifier("climate-fan-indicator")
+                            .padding(24)
+                            .padding(contentInsets)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     controls(availableSize: geometry.size).padding(24).padding(contentInsets)
                 }
@@ -105,7 +118,6 @@ struct ClimateController: View {
     private func choice(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button {
             action()
-            showingMore = false
         } label: {
             HStack {
                 Text(title)

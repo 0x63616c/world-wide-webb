@@ -648,6 +648,135 @@ async fn lights_enforce_lamps_but_adopt_wall_switches_and_honor_fresh_commands()
 }
 
 #[tokio::test]
+async fn lights_color_and_scene_only_affect_currently_on_lamps() {
+    use axum::{
+        Json,
+        extract::Path,
+        routing::{get, post},
+    };
+    use std::sync::{Arc, RwLock};
+    use www_server::{
+        config::Config, features::lights, integrations::homeassistant::HomeAssistant,
+    };
+    let (dir, _, db) = fixture().await;
+    let entities = [
+        ("light.living_room_globe", "off"),
+        ("light.living_room_corner_lamp", "off"),
+        ("light.living_room_floor_lamp", "off"),
+        ("light.kitchen_lamp", "off"),
+        ("light.desk", "off"),
+        ("light.bed_lamp_left", "on"),
+        ("light.bed_lamp_right", "on"),
+        ("light.mirror", "on"),
+        ("switch.overhead_lights", "off"),
+        ("switch.under_cabinet", "off"),
+    ];
+    let live = Arc::new(RwLock::new(Value::Array(
+        entities
+            .iter()
+            .map(|(id, state)| {
+                let attrs = if *state == "on" {
+                    json!({"brightness": 180, "color_mode": "color_temp", "color_temp_kelvin": 2700})
+                } else {
+                    json!({})
+                };
+                json!({"entity_id": id, "state": state, "attributes": attrs})
+            })
+            .collect(),
+    )));
+    let read = live.clone();
+    let ha_app = Router::new()
+        .route(
+            "/api/states",
+            get(move || {
+                let x = read.clone();
+                async move { Json(x.read().unwrap().clone()) }
+            }),
+        )
+        .route(
+            "/api/services/{domain}/{service}",
+            post(
+                move |Path((_, _)): Path<(String, String)>, Json(_): Json<Value>| async move {
+                    Json(json!([]))
+                },
+            ),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, ha_app).await.unwrap() });
+    let mut s = AppState::new(db.clone(), dir.path().join("media"));
+    s.config = Arc::new(Config {
+        ha: Some(HomeAssistant::new(&format!("http://{addr}"), "fixture".into()).unwrap()),
+        ..Default::default()
+    });
+    lights::reconcile(&s).await.unwrap();
+    let app = http::router(s.clone());
+
+    // Selecting red color when only bedroom lamps are on must leave all other lamps off.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action": "color", "slot": "red"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["bedroomLamps"]["on"], true);
+    assert_eq!(body["otherLamps"]["on"], false);
+    assert_eq!(body["lamps"]["count"], 3);
+    assert_eq!(body["lamps"]["colorSlot"], "red");
+
+    // Adjusting brightness or choosing a scene must also keep off lamps off.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action": "brightness", "pct": 40}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["bedroomLamps"]["on"], true);
+    assert_eq!(body["otherLamps"]["on"], false);
+    assert_eq!(body["lamps"]["count"], 3);
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action": "scene", "scene": "mood"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["bedroomLamps"]["on"], true);
+    assert_eq!(body["otherLamps"]["on"], false);
+    assert_eq!(body["lamps"]["count"], 3);
+
+    // Turning off bedroom lamps leaves zero lamps on; clicking red must turn nothing on.
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action": "toggle", "key": "bedroomLamps", "on": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action": "color", "slot": "red"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["lamps"]["on"], false);
+    assert_eq!(body["bedroomLamps"]["on"], false);
+    assert_eq!(body["otherLamps"]["on"], false);
+    assert_eq!(body["lamps"]["count"], 0);
+    task.abort();
+}
+
+#[tokio::test]
 async fn sound_uses_fresh_topology_and_persists_calibration_without_touching_zero_rooms() {
     use axum::{
         Json,

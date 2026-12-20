@@ -148,7 +148,6 @@ extension HomeDataSource {
         case .brightness(let value):
             guard lamps.anyOn else { return }
             lamps.brightness = min(100, max(0, value))
-            lamps.on = Array(repeating: true, count: 8)
             markPending("brightness")
         case .kelvin(let value):
             guard lamps.anyOn else { return }
@@ -156,14 +155,13 @@ extension HomeDataSource {
             lamps.scene = "White"
             lamps.activeColor = nil
             lamps.party = .off
-            lamps.on = Array(repeating: true, count: 8)
             markPending("kelvin")
         case .scene(let value):
             guard ["White", "Mood"].contains(value) else { return }
+            guard lamps.anyOn else { return }
             lamps.scene = value
             lamps.activeColor = nil
             lamps.party = .off
-            lamps.on = Array(repeating: true, count: 8)
             if value == "Mood" {
                 let colors = ["#a855f7", "#3b82f6", "#ec4899", "#f59e0b", "#14b8a6", "#ef4444", "#6366f1", "#84cc16"]
                 lamps.lampColors = fixedNow == nil ? colors.shuffled() : colors
@@ -175,12 +173,12 @@ extension HomeDataSource {
                 guard hex.range(of: "^#[0-9A-Fa-f]{6}$", options: .regularExpression) != nil else { return }
                 lamps.colors[slot] = hex.lowercased()
             }
-            lamps.brightness = 100
-            lamps.activeColor = slot
-            lamps.scene = "Custom \(slot + 1)"
-            lamps.party = .off
-            lamps.on = Array(repeating: true, count: 8)
-            lamps.lampColors = Array(repeating: lamps.colors[slot], count: 8)
+            if lamps.anyOn {
+                lamps.activeColor = slot
+                lamps.scene = "Custom \(slot + 1)"
+                lamps.party = .off
+                lamps.lampColors = Array(repeating: lamps.colors[slot], count: 8)
+            }
             markPending("color")
         case .party(let speed):
             guard lamps.anyOn else { return }
