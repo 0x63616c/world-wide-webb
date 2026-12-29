@@ -11,8 +11,6 @@ its code and user experience; shared tooling selects checks and delivery work.
 | Folding | iPhone folding tracker, Rust Worker and website | [App](projects/folding/README.md) · [Backend](projects/folding/backend/README.md) |
 | Callkeep | macOS recording and transcription app | [App](projects/callkeep/README.md) |
 | Control Center | iPad/iPhone home controls and private Rust service | [Product](projects/control-center/README.md) · [Source map](projects/control-center/CODEBASE_OVERVIEW.md) |
-| Golink for Safari | Safari client for the tailnet Golink service | [Extension](projects/golink-safari/README.md) · [Service](projects/homelab/docs/golink.md) |
-| Minecraft Tuner | Fabric mod for scroll and HUD positioning | [Mod](projects/minecraft/README.md) |
 | Homelab | Mac configuration, services, runners and setup CLI | [Hosts](projects/homelab/README.md) · [CLI](projects/homelab/cli/README.md) |
 
 The [source map](CODEBASE_OVERVIEW.md) covers the shared directories and ownership
@@ -66,7 +64,6 @@ documentation and tests alone do not request an app release.
 | Control Center | Native and service publishers are separate; host activation follows Homelab promotion. [Product](projects/control-center/README.md) |
 | Websites | Tendr and Folding publish independently. [Site ownership](sites/README.md) |
 | Homelab | Authoring `main` and deployment `deploy/homelab` are separate. [Updates](projects/homelab/docs/updates.md) |
-| Golink for Safari | No automatic app publication. [Build and install](projects/golink-safari/README.md#build-and-install) |
 
 ## Guides
 

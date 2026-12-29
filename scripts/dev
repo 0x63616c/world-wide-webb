@@ -89,9 +89,6 @@ case "$command_name" in
       .venv/bin/python scripts/homelab/dev_check.py all
       exec .venv/bin/python scripts/homelab/check_nix.py
     fi
-    if [[ "$app" == golink-safari ]]; then
-      exec mise exec -- bash projects/golink-safari/Scripts/check.sh javascript
-    fi
     [[ -f "projects/$app/app.yml" && ! -L "projects/$app" ]] || fail "unknown app: $app"
     handler=$(mise exec -- ruby scripts/app-config.rb "$app" delivery_handler)
     case "$handler" in

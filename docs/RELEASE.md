@@ -14,7 +14,6 @@ verified.
 | Control Center | Native TestFlight and immutable server image use separate publishers. | Server promotion proposes a digest for Homelab; `deploy/homelab` activates checked host state. |
 | Tendr website | Selected site changes publish to Cloudflare. | The public `/`, `/privacy/` and `/support/` pages are checked after deployment. |
 | Folding website | Selected site changes publish to Cloudflare. | Its own tested artifact and Cloudflare configuration are used. |
-| Golink for Safari | Product CI verifies builds and behavior. | No automatic app publication. |
 
 [Callkeep](../projects/callkeep/README.md#release-automation),
 [Control Center](../projects/control-center/README.md),
