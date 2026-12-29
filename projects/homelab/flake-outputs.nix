@@ -146,9 +146,9 @@ in
       assert builtins.elem self.packages.${system}.mise book.environment.systemPackages;
       assert builtins.elem pkgs.xcodes book.environment.systemPackages;
       assert pkgs.lib.hasInfix
-        "/usr/bin/xcode-select -s /Applications/Xcode-27.2.0.app/Contents/Developer"
+        "/usr/bin/xcode-select -s /Applications/Xcode-27.3.0.app/Contents/Developer"
         book.system.activationScripts.postActivation.text;
-      assert pkgs.lib.hasInfix "xcodes install 27.2.0 --directory /Applications"
+      assert pkgs.lib.hasInfix "xcodes install 27.3.0 --directory /Applications"
         book.system.activationScripts.postActivation.text;
       assert !(pkgs.lib.hasInfix "Xcode-" mini.system.activationScripts.postActivation.text);
       assert !(mini.users.users ? coding) && mini.homelab.sshUsers == { };

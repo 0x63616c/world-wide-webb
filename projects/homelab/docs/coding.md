@@ -41,7 +41,7 @@ check does not prove authentication or a model request has succeeded.
 ## Xcode
 
 `modules/coding.nix` records the host's Xcode version in one `xcodeVersion`
-binding (currently 27.2.0, at `/Applications/Xcode-27.2.0.app`). Downloading
+binding (currently 27.3.0, at `/Applications/Xcode-27.3.0.app`). Downloading
 Xcode needs the owner's interactive Apple ID and 2FA, so activation never
 downloads it. When the bundle exists, activation selects it, accepts the license
 and runs first launch, each only when needed. A missing bundle or iOS Simulator
@@ -50,10 +50,22 @@ runtime prints a warning with the commands below; activation still succeeds.
 Install or bump, as `admin` on the MacBook (xcodes prompts for the Apple ID):
 
 ```sh
-sudo /run/current-system/sw/bin/xcodes install 27.2.0 --directory /Applications --experimental-unxip --select
+sudo /run/current-system/sw/bin/xcodes install 27.3.0 --directory /Applications --experimental-unxip --select
 sudo xcodebuild -license accept
 sudo xcodebuild -runFirstLaunch
 sudo xcodebuild -downloadPlatform iOS
+```
+
+Without the Apple ID sign-in, copy both from a Mac that has them. Through an
+archive, `ditto --hfsCompression` makes Xcode 4 GB on disk instead of 10. On the
+Mac that has them:
+
+```sh
+ditto -c /Applications/Xcode.app - | ssh admin@homelab-macbook \
+  'mkdir /Applications/Xcode-27.3.0.app && ditto -x --hfsCompression - /Applications/Xcode-27.3.0.app && codesign --verify --deep --strict /Applications/Xcode-27.3.0.app'
+xcodebuild -downloadPlatform iOS -exportPath ios-runtime -architectureVariant arm64
+rsync -a ios-runtime admin@homelab-macbook:
+ssh admin@homelab-macbook 'xcodebuild -importPlatform ios-runtime/*.exportedBundle && rm -r ios-runtime'
 ```
 
 Before the first deployment that adds xcodes, use `nix run nixpkgs#xcodes --`

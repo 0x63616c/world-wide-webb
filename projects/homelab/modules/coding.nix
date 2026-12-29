@@ -2,7 +2,7 @@
 let
   # Xcode is installed by hand (Apple ID + 2FA); see docs/coding.md to bump it.
   # xcodes names the bundle with the full three-part version.
-  xcodeVersion = "27.2.0";
+  xcodeVersion = "27.3.0";
   xcodeApp = "/Applications/Xcode-${xcodeVersion}.app";
   developer = "${xcodeApp}/Contents/Developer";
   xcodebuild = "${developer}/usr/bin/xcodebuild";
