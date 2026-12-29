@@ -17,13 +17,15 @@ enum WifiQRCode {
         }
     }
 
+    private static let context = CIContext(options: [.useSoftwareRenderer: true])
+
     static func render(_ wifi: WifiState) -> CGImage? {
         guard let payload = payload(for: wifi) else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(payload.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        return context.createCGImage(output, from: output.extent)
     }
 }
 
@@ -33,9 +35,10 @@ struct WifiQRHero: View {
         GeometryReader { proxy in
             // Keep an integer number of physical pixels per module, plus at least
             // four white modules of quiet zone on every side (including corners).
-            let modules = CGFloat(image.width)
-            let pixelsPerModule = floor(proxy.size.width * displayScale / (modules + 10))
-            let codeSide = modules * pixelsPerModule / displayScale
+            let modules = max(1, CGFloat(image.width))
+            let scale = max(1, displayScale)
+            let pixelsPerModule = max(0, floor(proxy.size.width * scale / (modules + 10)))
+            let codeSide = max(0, modules * pixelsPerModule / scale)
             Image(decorative: image, scale: 1)
                 .resizable().interpolation(.none)
                 .frame(width: codeSide, height: codeSide)

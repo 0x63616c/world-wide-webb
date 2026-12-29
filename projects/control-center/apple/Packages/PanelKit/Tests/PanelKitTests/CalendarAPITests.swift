@@ -126,3 +126,10 @@ private actor SelectedCalendarStore: CalendarEventStore {
     await relaunched.showAllCalendars()
     #expect(try await relaunched.events(in: calendarInterval).count == 2)
 }
+
+@Test func eventKitNilColorFallsBackWithoutTrapping() {
+    let fallback = EventKitCalendarStore.rgbComponents(for: nil)
+    #expect(fallback.red == 0.5)
+    #expect(fallback.green == 0.5)
+    #expect(fallback.blue == 0.5)
+}

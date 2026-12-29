@@ -33,7 +33,8 @@ struct SonosRoomsPage: View {
     }
 
     private var currentBalance: SonosVolumeBalance {
-        SonosVolumeBalance(levels: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.rawVolume) }))
+        SonosVolumeBalance(
+            levels: Dictionary(speakers.map { ($0.id, $0.rawVolume) }, uniquingKeysWith: { first, _ in first }))
     }
 
     private var masterVolume: Int {

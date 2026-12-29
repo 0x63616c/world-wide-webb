@@ -17,6 +17,8 @@ final class PanelAppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct PanelApp: App {
     @UIApplicationDelegateAdaptor(PanelAppDelegate.self) private var appDelegate
+    @State private var runtime: PanelRuntime? =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? nil : PanelRuntime()
     private var fixtureMotionPhase: Double? {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
@@ -29,18 +31,18 @@ struct PanelApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-                    Color.clear  // Unit-test hosting must not start provider networking.
-                } else {
+                if let runtime {
                     #if DEBUG
                         if NotificationCapture.state != nil {
                             NotificationCapture()
                         } else {
-                            PanelRoot().environment(\.motionPhase, fixtureMotionPhase)
+                            PanelRoot(runtime: runtime).environment(\.motionPhase, fixtureMotionPhase)
                         }
                     #else
-                        PanelRoot().environment(\.motionPhase, fixtureMotionPhase)
+                        PanelRoot(runtime: runtime).environment(\.motionPhase, fixtureMotionPhase)
                     #endif
+                } else {
+                    Color.clear  // Unit-test hosting must not start provider networking.
                 }
             }
 
@@ -48,24 +50,23 @@ struct PanelApp: App {
     }
 }
 
-struct PanelRoot: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var session: PanelSession
-    @State private var updateChecker: UpdateChecker
-    @State private var hostStatus: HostStatusChecker
-    @State private var notifications: NotificationCenter
-    @State private var store: LiveHomeDataSource
-    @State private var navigation = PanelNavigation()
-    @State private var timer = PanelTimerStore()
+/// Long-lived root services, created once by `PanelApp` rather than inside `PanelRoot.init()`
+/// so SwiftUI view-value re-evaluations never allocate or leak duplicate sessions and tasks.
+@MainActor final class PanelRuntime {
+    let session: PanelSession
+    let updateChecker: UpdateChecker
+    let hostStatus: HostStatusChecker
+    let notifications: NotificationCenter
+    let store: LiveHomeDataSource
+    let navigation = PanelNavigation()
+    let timer = PanelTimerStore()
 
     init() {
         PanelTimeZone.apply()
         let center = PanelNotifications.make()
-        _notifications = State(initialValue: center)
-        _updateChecker = State(
-            initialValue: UpdateChecker.live(configuration: PanelConfiguration(), notifications: center))
-        _hostStatus = State(
-            initialValue: HostStatusChecker.live(configuration: PanelConfiguration(), notifications: center))
+        notifications = center
+        updateChecker = UpdateChecker.live(configuration: PanelConfiguration(), notifications: center)
+        hostStatus = HostStatusChecker.live(configuration: PanelConfiguration(), notifications: center)
         #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-hybridFixtures") {
                 // Fixture transport keeps launch tests off the live server.
@@ -73,10 +74,9 @@ struct PanelRoot: View {
                     environment: [
                         "PANEL_SERVER_URL": "http://localhost:1"
                     ])
-                _session = State(
-                    initialValue: PanelSession(
-                        configuration: config,
-                        nativeAlarms: NativeAlarmsRuntime(scheduler: FixtureAlarmScheduler())))
+                session = PanelSession(
+                    configuration: config,
+                    nativeAlarms: NativeAlarmsRuntime(scheduler: FixtureAlarmScheduler()))
                 let root = Bundle.main.resourceURL!.appendingPathComponent("Fixtures")
                 let ringing = ProcessInfo.processInfo.arguments.contains("-hybridAlarmRinging")
                 let fixtureNow: () -> Date
@@ -100,25 +100,36 @@ struct PanelRoot: View {
                     climateOff: ProcessInfo.processInfo.arguments.contains("-hybridClimateOff"),
                     controlWrites: ProcessInfo.processInfo.arguments.contains("-hybridControlWrites"),
                     fanOffSupported: ProcessInfo.processInfo.arguments.contains("-hybridFanOffSupported"))
-                _store = State(
-                    initialValue: LiveHomeDataSource(
-                        configuration: PanelKit.PanelConfiguration(
-                            baseURL: URL(string: "http://localhost:18733")!),
-                        transport: transport,
-                        calendarAPI: CalendarAPI(
-                            store: HybridCalendarFixtureStore(
-                                root: root,
-                                unavailable: ProcessInfo.processInfo.arguments.contains("-hybridUnavailable")),
-                            selection: CalendarSelection(suiteName: "Panel.CalendarFixtures")),
-                        now: fixtureNow, calendar: { HybridCalendarFixtureStore.calendar }, boothCapture: boothCapture,
-                        boothPreview: BoothReviewFixture.preview(root: root)))
+                store = LiveHomeDataSource(
+                    configuration: PanelKit.PanelConfiguration(
+                        baseURL: URL(string: "http://localhost:18733")!),
+                    transport: transport,
+                    calendarAPI: CalendarAPI(
+                        store: HybridCalendarFixtureStore(
+                            root: root,
+                            unavailable: ProcessInfo.processInfo.arguments.contains("-hybridUnavailable")),
+                        selection: CalendarSelection(suiteName: "Panel.CalendarFixtures")),
+                    now: fixtureNow, calendar: { HybridCalendarFixtureStore.calendar }, boothCapture: boothCapture,
+                    boothPreview: BoothReviewFixture.preview(root: root))
                 return
             }
         #endif
         let config = PanelConfiguration()
-        _session = State(initialValue: PanelSession(configuration: config))
-        _store = State(initialValue: LiveHomeDataSource(configuration: config.api, sonosLockDefaults: .standard))
+        session = PanelSession(configuration: config)
+        store = LiveHomeDataSource(configuration: config.api, sonosLockDefaults: .standard)
     }
+}
+
+struct PanelRoot: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let runtime: PanelRuntime
+    private var session: PanelSession { runtime.session }
+    private var updateChecker: UpdateChecker { runtime.updateChecker }
+    private var hostStatus: HostStatusChecker { runtime.hostStatus }
+    private var notifications: NotificationCenter { runtime.notifications }
+    private var store: LiveHomeDataSource { runtime.store }
+    private var navigation: PanelNavigation { runtime.navigation }
+    private var timer: PanelTimerStore { runtime.timer }
 
     private func hasLiveData(for module: PanelModule) -> Bool {
         store.hasLiveData(for: module) && (module != .alarms || session.nativeAlarms.ownsRinging)
@@ -207,6 +218,12 @@ struct PanelRoot: View {
             guard url.absoluteString == "controlcenter://alarms" else { return }
             navigation.openNativeAlarms()
         }
+        .onReceive(
+            Foundation.NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+                .receive(on: RunLoop.main)
+        ) { _ in
+            Task { await store.purgeMemory() }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             let action: String
             switch phase {
@@ -216,7 +233,12 @@ struct PanelRoot: View {
             @unknown default: action = "scene.unknown"
             }
             PanelEventLog.shared.record(category: "lifecycle", action: action)
-            if phase == .active { session.activate() } else { store.stop() }
+            if phase == .active {
+                session.activate()
+            } else {
+                store.stop()
+                PanelEventLog.shared.flush()
+            }
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

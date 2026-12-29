@@ -16,12 +16,7 @@ public struct SonosArtworkAPI: Sendable {
     ) {
         self.configuration = configuration
         self.eventLog = eventLog
-        let session = URLSessionConfiguration.ephemeral
-        session.urlCache = nil
-        session.httpCookieStorage = nil
-        session.urlCredentialStorage = nil
-        self.transport =
-            transport ?? URLSession(configuration: session, delegate: SonosArtworkRedirectPolicy(), delegateQueue: nil)
+        self.transport = transport ?? PanelAPIClient.defaultTransport
     }
 
     public func artwork(room: String) async throws -> Data {
@@ -73,15 +68,5 @@ public struct SonosArtworkAPI: Sendable {
             }
             throw error
         }
-    }
-}
-
-private final class SonosArtworkRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
     }
 }

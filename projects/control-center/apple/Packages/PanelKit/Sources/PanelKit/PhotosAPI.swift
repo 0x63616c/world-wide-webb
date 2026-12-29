@@ -25,13 +25,7 @@ public struct PhotosAPI: Sendable {
     /// Injected media transports must reject redirects to keep requests on-origin.
     public init(client: PanelAPIClient) { self.client = client }
     public init(configuration: PanelConfiguration?) {
-        let session = URLSessionConfiguration.ephemeral
-        session.urlCache = nil
-        session.httpCookieStorage = nil
-        session.urlCredentialStorage = nil
-        client = PanelAPIClient(
-            configuration: configuration,
-            transport: URLSession(configuration: session, delegate: PhotoSessionDelegate(), delegateQueue: nil))
+        client = PanelAPIClient(configuration: configuration, transport: PanelAPIClient.defaultTransport)
     }
     public func booth() async throws -> BoothPhotoListing {
         try await client.get("booth", as: BoothPhotoListing.self)

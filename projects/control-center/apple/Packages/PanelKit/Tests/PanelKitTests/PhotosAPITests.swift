@@ -90,6 +90,24 @@ final class PhotosAPITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testPhotoCacheEnforcesMemoryByteBudgetAndPurgesMemoryWithoutDeletingDisk() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = PhotoCache(directory: directory, limit: 10, maxMemoryBytes: 1024)
+        let first = Data(repeating: 1, count: 600)
+        let second = Data(repeating: 2, count: 600)
+        let huge = Data(repeating: 3, count: 2048)
+        await cache.insert(first, for: "first")
+        await cache.insert(second, for: "second")
+        await cache.insert(huge, for: "huge")
+        await cache.purgeMemory()
+        // Purging RAM preserves the disk cache so images still load after a memory warning.
+        let restored = await cache.data(for: "second")
+        XCTAssertEqual(restored, second)
+        let hugeRestored = await cache.data(for: "huge")
+        XCTAssertEqual(hugeRestored, huge)
+    }
+
     private func client(_ transport: PhotosTestTransport) -> PanelAPIClient {
         PanelAPIClient(
             configuration: PanelConfiguration(

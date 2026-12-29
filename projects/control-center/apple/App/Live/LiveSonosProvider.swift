@@ -259,7 +259,7 @@ import PanelKit
         if roomDetails != details { roomDetails = details }
         settlingVolumes = settlingVolumes.filter { id, target in
             guard let room = details[id], room.availability == .available else { return false }
-            return Int(room.volume.rounded()) != target.raw && now() < target.expires
+            return Self.boundedInt(room.volume) != target.raw && now() < target.expires
         }
         if diagnostics != state.diagnostics { diagnostics = state.diagnostics }
         var seen: Set<String> = []
@@ -271,8 +271,8 @@ import PanelKit
                 metadata: .init(
                     id: room.uuid, title: leader?.trackTitle, artist: leader?.trackArtist,
                     coordinatorName: leader?.name),
-                name: room.name, rawVolume: Int(room.volume.rounded()),
-                baseline: room.baseline.map { Int($0.rounded()) }, muted: room.muted,
+                name: room.name, rawVolume: Self.boundedInt(room.volume),
+                baseline: room.baseline.map(Self.boundedInt), muted: room.muted,
                 coordinator: room.coordinatorUuid, playing: transportState == "PLAYING",
                 reportedTransportState: transportState ?? "UNKNOWN",
                 positionSeconds: sample?.position ?? 0, durationSeconds: sample?.duration ?? 0,
@@ -281,6 +281,14 @@ import PanelKit
                 sourceLabel: leader?.sourceLabel, albumArtUri: leader?.albumArtUri)
         }
         render()
+    }
+
+    private static func boundedInt(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        let rounded = value.rounded()
+        if rounded <= -1_000_000 { return -1_000_000 }
+        if rounded >= 1_000_000 { return 1_000_000 }
+        return Int(rounded)
     }
 
     /// Builds the projection locally and assigns only changes (see accept).

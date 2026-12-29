@@ -11,6 +11,15 @@ public struct PanelCountdown: Codable, Equatable, Sendable {
     public init(duration: TimeInterval = 15 * 60) {
         self.duration = Self.validDuration(duration)
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        duration = Self.validDuration(try container.decode(TimeInterval.self, forKey: .duration))
+        deadline = try container.decodeIfPresent(Date.self, forKey: .deadline)
+        let rawPaused = try container.decodeIfPresent(TimeInterval.self, forKey: .pausedRemaining)
+        pausedRemaining = rawPaused.flatMap { $0.isFinite ? max(0, min(duration, $0)) : nil }
+        finished = try container.decodeIfPresent(Bool.self, forKey: .finished) ?? false
+    }
     public var phase: Phase {
         if deadline != nil { return .running }
         if finished { return .finished }

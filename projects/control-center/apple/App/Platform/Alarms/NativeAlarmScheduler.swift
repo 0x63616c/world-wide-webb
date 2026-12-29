@@ -36,15 +36,34 @@ private struct PanelAlarmMetadata: AlarmMetadata {}
 
 @MainActor final class NativeAlarmScheduler: NativeAlarmScheduling {
     static let shared = NativeAlarmScheduler()
-    private struct Record: Codable {
+    private struct Record: Codable, Equatable {
         let id: UUID
         let delivery: AlarmDelivery
     }
     private let defaults: UserDefaults
     private let key = "panel.nativeAlarm.schedule.v1"
+    private var loadedRecord = false
+    private var cachedRecord: Record?
+    private var syncGeneration: UInt64 = 0
     private var record: Record? {
-        get { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Record.self, from: $0) } }
-        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
+        get {
+            if !loadedRecord {
+                cachedRecord = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+                loadedRecord = true
+            }
+            return cachedRecord
+        }
+        set {
+            // Avoid rewriting UserDefaults every second when nothing changed (e.g. nil -> nil).
+            let current = record
+            guard current != newValue else { return }
+            cachedRecord = newValue
+            if let newValue, let encoded = try? JSONEncoder().encode(newValue) {
+                defaults.set(encoded, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
     }
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -57,7 +76,12 @@ private struct PanelAlarmMetadata: AlarmMetadata {}
     }
 
     func sync(_ snapshot: AlarmsSnapshot) async throws {
+        syncGeneration += 1
+        let token = syncGeneration
         let now = Date()
+        let desired = AlarmDelivery.next(in: snapshot, now: now)
+        // Fast path when no alarm is scheduled and none is desired: avoid AlarmManager IPC every second.
+        if record == nil && desired == nil { return }
         // Do not silence the system alert during the worker's claim delay.
         if let record, let date = AlarmDate.parse(record.delivery.at), date <= now,
             now.timeIntervalSince(date) < 1800,
@@ -66,7 +90,6 @@ private struct PanelAlarmMetadata: AlarmMetadata {}
         {
             return
         }
-        let desired = AlarmDelivery.next(in: snapshot, now: now)
         if let record, let desired {
             let existing = try AlarmManager.shared.alarms.first { $0.id == record.id }
             // At fire time the server replaces alm_* next with alr_* active. Keep
@@ -98,13 +121,19 @@ private struct PanelAlarmMetadata: AlarmMetadata {}
             secondaryIntent: SnoozeNativeAlarmIntent(delivery: desired))
         // Store before the await so process death cannot orphan a system alarm.
         record = Record(id: id, delivery: desired)
-        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
-        // A document navigation can cancel while schedule() is suspended.
-        // Cancel the returned ID explicitly even if the persisted record cleared.
-        if record?.id != id { try AlarmManager.shared.cancel(id: id) }
+        do {
+            _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
+        } catch {
+            if record?.id == id { record = nil }
+            throw error
+        }
+        // A newer sync or cancel can supersede this call while schedule() is suspended.
+        // Cancel the returned ID explicitly even if the persisted record changed.
+        if syncGeneration != token || record?.id != id { try? AlarmManager.shared.cancel(id: id) }
     }
 
     func cancel() throws {
+        syncGeneration += 1
         if let record, try AlarmManager.shared.alarms.contains(where: { $0.id == record.id }) {
             try AlarmManager.shared.cancel(id: record.id)
         }

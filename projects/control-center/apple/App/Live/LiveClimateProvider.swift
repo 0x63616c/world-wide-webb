@@ -116,10 +116,36 @@ import PanelKit
         return true
     }
 
+    static func boundedInt(_ value: Double, min lower: Int = -1_000_000, max upper: Int = 1_000_000) -> Int? {
+        guard value.isFinite else { return nil }
+        let rounded = value.rounded()
+        if rounded <= Double(lower) { return lower }
+        if rounded >= Double(upper) { return upper }
+        return Int(rounded)
+    }
+
+    private static func apiMode(for mode: ClimateMode) -> ClimateAPIMode {
+        switch mode {
+        case .cool: .cool
+        case .heat: .heat
+        case .heatCool: .heatCool
+        case .off: .off
+        }
+    }
+
+    private static func climateMode(for mode: ClimateAPIMode) -> ClimateMode {
+        switch mode {
+        case .cool: .cool
+        case .heat: .heat
+        case .heatCool: .heatCool
+        case .off: .off
+        }
+    }
+
     private func perform(_ command: HomeCommand) async throws -> ClimateAPIState {
         guard let climate = confirmedClimate else { throw PanelAPIError.notConfigured }
         switch command {
-        case .mode(let mode): return try await api.setMode(ClimateAPIMode(rawValue: mode.rawValue)!)
+        case .mode(let mode): return try await api.setMode(Self.apiMode(for: mode))
         case .target(let target): return try await api.setTarget(target)
         case .low(let low): return try await api.setRange(low: low, high: climate.high)
         case .high(let high): return try await api.setRange(low: climate.low, high: high)
@@ -133,8 +159,8 @@ import PanelKit
 
     private func accept(_ state: ClimateAPIState) {
         var mapped = confirmedClimate ?? ClimateState()
-        mapped.mode = ClimateMode(rawValue: state.mode.rawValue)!
-        mapped.ambient = Int(state.ambient.rounded())
+        mapped.mode = Self.climateMode(for: state.mode)
+        mapped.ambient = Self.boundedInt(state.ambient) ?? mapped.ambient
         switch state.setpoints {
         case .single(let target):
             mapped.target = target
@@ -142,15 +168,15 @@ import PanelKit
         case .range(let low, let high):
             mapped.low = low
             mapped.high = high
-            mapped.target = Int((Double(low + high) / 2).rounded())
+            mapped.target = Self.boundedInt((Double(low) + Double(high)) / 2) ?? mapped.target
         case .off(let target, let low, let high):
-            if let target { mapped.target = Int(target.rounded()) }
-            if let low, let high {
-                mapped.low = Int(low.rounded())
-                mapped.high = Int(high.rounded())
-                if target == nil { mapped.target = Int(((low + high) / 2).rounded()) }
-            } else if let target {
-                (mapped.low, mapped.high) = Self.range(around: Int(target.rounded()))
+            if let target, let value = Self.boundedInt(target) { mapped.target = value }
+            if let low, let high, let lowInt = Self.boundedInt(low), let highInt = Self.boundedInt(high) {
+                mapped.low = lowInt
+                mapped.high = highInt
+                if target == nil, let mid = Self.boundedInt((low + high) / 2) { mapped.target = mid }
+            } else if let target, let value = Self.boundedInt(target) {
+                (mapped.low, mapped.high) = Self.range(around: value)
             }
         }
         // fanOn is not exposed by climate.get; do not infer fan activity from HVAC action.

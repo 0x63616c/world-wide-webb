@@ -17,16 +17,9 @@ public struct WifiAPI: Sendable {
     /// Injected clients must use a memory-only transport (for example an ephemeral URLSession).
     public init(client: PanelAPIClient) { self.client = client }
 
-    /// Runtime entry point: avoid shared URLCache/cookie storage for join credentials.
+    /// Runtime entry point: reuse the shared memory-only transport so sessions and delegates never leak.
     public init(configuration: PanelConfiguration?) {
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.urlCache = nil
-        sessionConfiguration.httpCookieStorage = nil
-        sessionConfiguration.urlCredentialStorage = nil
-        self.client = PanelAPIClient(
-            configuration: configuration,
-            transport: URLSession(
-                configuration: sessionConfiguration, delegate: PhotoSessionDelegate(), delegateQueue: nil))
+        self.client = PanelAPIClient(configuration: configuration, transport: PanelAPIClient.defaultTransport)
     }
 
     public func guestQr() async throws -> GuestWifiQR {

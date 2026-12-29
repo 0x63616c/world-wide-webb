@@ -57,9 +57,12 @@ public final class PanelCommandLog: @unchecked Sendable {
         entries.append(entry)
         if entries.count > 500 { entries.removeFirst(entries.count - 500) }
         lock.unlock()
-        Foundation.NotificationCenter.default.post(name: Self.changedNotification, object: nil)
-        if safeError != nil && safeError != "cancelled" {
-            Foundation.NotificationCenter.default.post(name: Self.failureNotification, object: nil)
+        let notifyFailure = safeError != nil && safeError != "cancelled"
+        DispatchQueue.main.async {
+            Foundation.NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+            if notifyFailure {
+                Foundation.NotificationCenter.default.post(name: Self.failureNotification, object: nil)
+            }
         }
     }
 }

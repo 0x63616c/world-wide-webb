@@ -85,19 +85,23 @@ struct LivePhoto: Identifiable, Hashable, Sendable {
                 refreshAgain = true
                 return
             }
+            var seen = Set<String>()
             let loaded = b.groups.flatMap { group in
                 group.frames.map { frame in
                     LivePhoto(
                         id: "booth:" + frame.id, collection: "booth-photos", path: frame.path,
                         capturedAt: frame.capturedAt, groupID: group.groupId, filter: group.filter)
                 }
-            }.sorted { $0.capturedAt > $1.capturedAt }
+            }.filter { seen.insert($0.id).inserted }
+                .sorted { $0.capturedAt > $1.capturedAt }
             // Polled: assign only changes so identical samples don't invalidate readers.
             if frames != loaded { frames = loaded }
             // Existing protocol remains usable, but live bytes are rendered by Hybrid.
             let items = loaded.map { PhotoItem(id: $0.id, asset: $0.path, title: "Photo", credit: "") }
             if photos != items { photos = items }
             if availability != .live { availability = .live }
+        } catch is CancellationError {
+            return
         } catch {
             if !frames.isEmpty { frames = [] }
             if !photos.isEmpty { photos = [] }
@@ -121,6 +125,10 @@ struct LivePhoto: Identifiable, Hashable, Sendable {
         await cache.insert(data, for: key)
         guard canAccess(photo), revision == generation, frames.contains(photo) else { throw AccessError.locked }
         return data
+    }
+
+    func purgeMemory() async {
+        await cache.purgeMemory()
     }
 
     func remove(_ photo: LivePhoto) async { await mutate(photo, clear: false) }

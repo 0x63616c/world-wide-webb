@@ -9,9 +9,12 @@ import PanelKit
     private(set) var errorMessage: String?
     @ObservationIgnored private let api: AlarmsAPI
     @ObservationIgnored private var identities: [String: Int] = [:]
+    @ObservationIgnored private var nextIdentity = 1
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var polling = false
     @ObservationIgnored private var mutation: Task<Void, Never>?
+    @ObservationIgnored private var mutationToken = 0
+    @ObservationIgnored private var writeToken = 0
     @ObservationIgnored private var projectedAlarms: [Alarm]?
     @ObservationIgnored private var formatters: [String: DateFormatter] = [:]
 
@@ -21,7 +24,8 @@ import PanelKit
     // reorders, deletes and refreshes; never send the local integer to the API.
     private func identity(_ id: String) -> Int {
         if let value = identities[id] { return value }
-        let value = identities.count + 1
+        let value = nextIdentity
+        nextIdentity += 1
         identities[id] = value
         return value
     }
@@ -44,7 +48,7 @@ import PanelKit
     private func project(_ value: AlarmDefinition) -> Alarm {
         var alarm = Alarm(
             id: identity(value.id), label: value.label, time: value.time,
-            timeZone: value.timeZone, repeatDays: Set(value.repeatDays),
+            timeZone: value.timeZone, repeatDays: Set(value.repeatDays.filter { (0...6).contains($0) }),
             snoozeMinutes: value.snoozeMinutes.map(String.init) ?? "",
             lightTarget: value.lightTarget ?? "", enabled: value.enabled)
         if let at = value.at, let date = AlarmDate.parse(at) {
@@ -167,9 +171,13 @@ import PanelKit
             errorMessage = "Wait for the current alarm change."
             return
         }
+        mutationToken += 1
+        let token = mutationToken
         mutation = Task { [weak self] in
             guard let self else { return }
-            defer { self.mutation = nil }
+            defer {
+                if self.mutationToken == token { self.mutation = nil }
+            }
             do {
                 switch command {
                 case .saveAlarm(let alarm): try await save(alarm)
@@ -196,9 +204,13 @@ import PanelKit
     private func write(_ operation: () async throws -> Void) async throws {
         guard !pending else { throw Failure(message: "Wait for the current alarm change.") }
         pending = true
+        writeToken += 1
+        let token = writeToken
         revision += 1
         errorMessage = nil
-        defer { pending = false }
+        defer {
+            if writeToken == token { pending = false }
+        }
         do {
             try await operation()
         } catch {
@@ -225,6 +237,10 @@ import PanelKit
         }
         for alarm in value.alarms { _ = identity(alarm.id) }
         for ring in value.active { _ = identity(ring.id) }
+        if identities.count > 256 {
+            let liveIDs = Set(value.alarms.map(\.id)).union(value.active.map(\.id))
+            identities = identities.filter { liveIDs.contains($0.key) }
+        }
         setAvailability(.live)
     }
 
@@ -234,8 +250,11 @@ import PanelKit
 
     func stop() {
         revision += 1
+        mutationToken += 1
+        writeToken += 1
         mutation?.cancel()
         mutation = nil
+        pending = false
     }
     struct Failure: LocalizedError {
         let message: String

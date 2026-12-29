@@ -208,7 +208,7 @@ private struct ClimateTemperatureSurface: View {
             : center + (fraction - 0.5) * 2 * (77 - center)
     }
     private func bounded(_ value: Int) -> Int { min(range.upperBound, max(range.lowerBound, value)) }
-    private var position: Double { dragFraction ?? fraction(for: Double(value)) }
+    private var position: Double { min(1, max(0, dragFraction ?? fraction(for: Double(value)))) }
     private var displayed: Int { bounded(Int(temperature(at: position).rounded())) }
     private var levelFill: AnyShapeStyle {
         if mode == .heatCool {

@@ -326,7 +326,8 @@ struct LampColorControls: View {
                 }.disabled(!lamps.anyOn).opacity(lamps.anyOn ? 1 : 0.4)
             case .mood: sceneCard("Mood", detail: "Each lamp glows its own colour.")
             case .slot(let slot):
-                ColorSpectrumField(hex: lamps.colors[slot], preview: { draft.hex = $0 }) {
+                let hex = lamps.colors.indices.contains(slot) ? lamps.colors[slot] : (lamps.colors.first ?? "#ffffff")
+                ColorSpectrumField(hex: hex, preview: { draft.hex = $0 }) {
                     store.send(.color(slot, $0))
                 }.id(slot).accessibilityIdentifier("lamp-color-picker")
             }

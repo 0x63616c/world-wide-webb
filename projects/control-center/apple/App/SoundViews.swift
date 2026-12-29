@@ -17,7 +17,9 @@ struct VolumeFader: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0).onChanged { value in
-                    store.send(.volume(room.id, Int(((1 - value.location.y / proxy.size.height) * 100).rounded())))
+                    let height = max(1, proxy.size.height)
+                    let fraction = min(1, max(0, 1 - value.location.y / height))
+                    store.send(.volume(room.id, Int((fraction * 100).rounded())))
                 })
         }.frame(width: compact ? 23 : 64)
             .accessibilityElement().accessibilityLabel("\(room.name) volume").accessibilityValue(

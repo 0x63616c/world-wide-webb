@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 /// The house time zone chosen in Settings. Clocks, day boundaries and new alarms use it
 /// instead of the device zone, which may differ on a wall panel or simulator.
@@ -16,20 +17,23 @@ enum PanelTimeZone {
         return calendar
     }
 
-    /// Read on hot paths (clock faces every frame), so resolved once and refreshed by `apply`.
-    nonisolated(unsafe) private static var cached: TimeZone?
+    /// Read on hot paths (clock faces every frame) and from background actors, so guard
+    /// the cached TimeZone with an unfair lock rather than unsynchronized global state.
+    private static let cached = OSAllocatedUnfairLock<TimeZone?>(initialState: nil)
     static var current: TimeZone {
-        if let cached { return cached }
+        if let zone = cached.withLock({ $0 }) { return zone }
         let zone = resolve(UserDefaults.standard.string(forKey: storageKey))
-        cached = zone
-        return zone
+        cached.withLock { state in
+            if state == nil { state = zone }
+        }
+        return cached.withLock { $0 } ?? zone
     }
     static var calendar: Calendar { calendar(for: current) }
 
     /// Foundation defaults (`Date.formatted`, `Calendar.current`, `DateFormatter`) follow the setting too.
     static func apply(_ identifier: String? = UserDefaults.standard.string(forKey: storageKey)) {
         let zone = resolve(identifier)
-        cached = zone
+        cached.withLock { $0 = zone }
         NSTimeZone.default = zone
     }
 }

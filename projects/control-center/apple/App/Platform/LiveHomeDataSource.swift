@@ -62,20 +62,15 @@ import UIKit
         }
         clock = now
         calendarProvider = LiveCalendarProvider(api: calendarAPI, now: now, calendar: calendar)
-        // Guest credentials and Access sessions must remain memory-only.
-        let session = URLSessionConfiguration.ephemeral
-        session.urlCache = nil
-        session.httpCookieStorage = nil
-        session.urlCredentialStorage = nil
+        // Guest credentials and Access sessions remain memory-only via PanelAPIClient.defaultTransport.
         let photoAPI =
             transport.map {
                 PhotosAPI(client: PanelAPIClient(configuration: configuration, transport: $0))
             } ?? PhotosAPI(configuration: configuration)
         photoBoothAPI = photoAPI
         sonosArtwork = SonosArtworkAPI(configuration: configuration, transport: transport)
-        let transport =
-            transport ?? URLSession(configuration: session, delegate: PhotoSessionDelegate(), delegateQueue: nil)
-        let client = PanelAPIClient(configuration: configuration, transport: transport)
+        let resolvedTransport: any PanelTransport = transport ?? PanelAPIClient.defaultTransport
+        let client = PanelAPIClient(configuration: configuration, transport: resolvedTransport)
         panelPIN = PanelPINAPI(client: client)
         profilesAPI = ProfilesAPI(client: client)
         wallSwitchesAPI = WallSwitchesAPI(client: client)
@@ -95,7 +90,7 @@ import UIKit
         wifiProvider = LiveWifiProvider(api: WifiAPI(client: client))
         weatherProvider = LiveWeatherProvider(api: WeatherAPI(client: client))
         sonosProvider = LiveSonosProvider(
-            api: SonosAPI(configuration: configuration, transport: transport), lockDefaults: sonosLockDefaults)
+            api: SonosAPI(configuration: configuration, transport: resolvedTransport), lockDefaults: sonosLockDefaults)
     }
 
     func status(for module: HomeModule) -> HomeModuleStatus {
@@ -150,9 +145,9 @@ import UIKit
             // An off response may have no remembered setpoints. Do not leak the
             // provider's prototype defaults into the composed source.
             if value.mode == .off, case .off(let target, let low, let high) = climateProvider.serverState?.setpoints {
-                value.target = target.map { Int($0.rounded()) } ?? 0
-                value.low = low.map { Int($0.rounded()) } ?? 0
-                value.high = high.map { Int($0.rounded()) } ?? 0
+                value.target = target.flatMap { LiveClimateProvider.boundedInt($0) } ?? 0
+                value.low = low.flatMap { LiveClimateProvider.boundedInt($0) } ?? 0
+                value.high = high.flatMap { LiveClimateProvider.boundedInt($0) } ?? 0
             }
         }
         value.fanModes = fanProvider.fanModes
@@ -315,6 +310,10 @@ import UIKit
                         : module == .photos ? .seconds(60) : module == .alarms ? .seconds(1) : .seconds(10))
             } catch { return }
         }
+    }
+
+    func purgeMemory() async {
+        await photosProvider.purgeMemory()
     }
 
     func stop() {

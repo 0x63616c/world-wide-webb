@@ -103,7 +103,33 @@ struct NotificationGroup: Identifiable, Equatable {
         } catch { cacheError = "Saved notifications couldn’t be loaded. Server history will refresh when connected." }
     }
 
+    private static let maxStoredItems = 200
+    private static let maxStoredRevisions = 500
+
+    private func pruneHistory() {
+        if items.count > Self.maxStoredItems {
+            let ordered = history
+            let keep = Set(ordered.filter(\.isPersistent).map(\.id))
+                .union(ordered.filter { !$0.isPersistent }.prefix(Self.maxStoredItems).map(\.id))
+            for id in items.keys where !keep.contains(id) {
+                items.removeValue(forKey: id)
+                banners.remove(id)
+                remaining.removeValue(forKey: id)
+            }
+        }
+        if revisions.count > Self.maxStoredRevisions {
+            let active = Set(items.keys)
+            let dropped =
+                revisions
+                .filter { !active.contains($0.key) }
+                .sorted { $0.value < $1.value }
+                .prefix(max(0, revisions.count - Self.maxStoredRevisions))
+            for (id, _) in dropped { revisions.removeValue(forKey: id) }
+        }
+    }
+
     private func persist() {
+        pruneHistory()
         guard let cache else { return }
         do {
             try cache.save(
@@ -332,29 +358,38 @@ struct NotificationGroup: Identifiable, Equatable {
     /// Reconcile local update notices against a successfully fetched release.
     func reconcileUpdate(build: Int?) {
         let key = build.map { "update-\($0)" }
-        for item in history where item.isPersistentUpdate && item.dedupeKey != key { remove(item.id) }
-        if let item = history.first(where: { $0.isPersistentUpdate && $0.dedupeKey == key }) {
-            banners.insert(item.id)
+        var changed = false
+        for item in history where item.isPersistentUpdate && item.dedupeKey != key {
+            remove(item.id)
+            changed = true
         }
-        persist()
+        if let item = history.first(where: { $0.isPersistentUpdate && $0.dedupeKey == key }) {
+            if banners.insert(item.id).inserted { changed = true }
+        }
+        if changed { persist() }
     }
 
     /// Show exactly the current host notices; recovered ones disappear without a tap.
     func reconcileHost(_ notices: [HostNotice]) {
         let keys = Set(notices.map(\.key))
-        for item in history where item.isPersistentHost && !keys.contains(item.dedupeKey ?? "") { remove(item.id) }
+        var changed = false
+        for item in history where item.isPersistentHost && !keys.contains(item.dedupeKey ?? "") {
+            remove(item.id)
+            changed = true
+        }
         for notice in notices {
             if let item = match(source: NotificationItem.hostSource, key: notice.key),
                 item.title == notice.title, item.body == notice.body
             {
-                banners.insert(item.id)
+                if banners.insert(item.id).inserted { changed = true }
             } else {
                 _ = post(
                     sourceModule: NotificationItem.hostSource, title: notice.title, body: notice.body,
                     deepLink: PanelNotificationLinks.diagnostics, priority: .high, dedupeKey: notice.key)
+                changed = true
             }
         }
-        persist()
+        if changed { persist() }
     }
 
     private func remove(_ id: String) {

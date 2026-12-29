@@ -56,9 +56,13 @@ public enum PanelAPIError: Error, Sendable, Equatable, LocalizedError {
 /// Shared REST transport for every native feature. Credentials never follow a
 /// redirect, and physical mutations are never retried by this layer.
 public struct PanelAPIClient: Sendable {
-    public static let defaultTransport: URLSession = URLSession(
-        configuration: .ephemeral,
-        delegate: PhotoSessionDelegate(), delegateQueue: nil)
+    public static let defaultTransport: URLSession = {
+        let session = URLSessionConfiguration.ephemeral
+        session.urlCache = nil
+        session.httpCookieStorage = nil
+        session.urlCredentialStorage = nil
+        return URLSession(configuration: session, delegate: PhotoSessionDelegate(), delegateQueue: nil)
+    }()
     private let configuration: PanelConfiguration?
     private let transport: any PanelTransport
     private let commandLog: PanelCommandLog
@@ -250,8 +254,10 @@ public struct PanelAPIClient: Sendable {
                     } else {
                         throw PanelAPIError.transport("Invalid query parameter.")
                     }
-                    return key.addingPercentEncoding(withAllowedCharacters: allowed)! + "="
-                        + text.addingPercentEncoding(withAllowedCharacters: allowed)!
+                    guard let encodedKey = key.addingPercentEncoding(withAllowedCharacters: allowed),
+                        let encodedText = text.addingPercentEncoding(withAllowedCharacters: allowed)
+                    else { throw PanelAPIError.transport("Invalid query parameter.") }
+                    return encodedKey + "=" + encodedText
                 }.joined(separator: "&")
             }
             guard let url = parts.url else { throw PanelAPIError.notConfigured }

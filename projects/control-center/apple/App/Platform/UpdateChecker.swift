@@ -70,14 +70,10 @@ final class UpdateChecker {
     }
 
     static func live(configuration: PanelConfiguration, notifications: NotificationCenter) -> UpdateChecker {
-        let transport = URLSessionConfiguration.ephemeral
-        transport.urlCache = nil
-        transport.httpCookieStorage = nil
-        transport.urlCredentialStorage = nil
         let api = ReleasesAPI(
             client: PanelAPIClient(
                 configuration: configuration.api,
-                transport: URLSession(configuration: transport)))
+                transport: PanelAPIClient.defaultTransport))
         var fakeBuild: Int?
         var interval: TimeInterval = 900
         #if DEBUG

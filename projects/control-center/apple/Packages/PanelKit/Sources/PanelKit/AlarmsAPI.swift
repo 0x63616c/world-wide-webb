@@ -88,7 +88,10 @@ public struct AlarmsAPI: Sendable {
         let value = try await client.get("alarms", as: AlarmsSnapshot.self)
         guard AlarmDate.parse(value.serverNow) != nil,
             value.next.map({ AlarmDate.parse($0.at) != nil }) ?? true,
-            value.alarms.allSatisfy({ $0.nextFireAt.map { AlarmDate.parse($0) != nil } ?? true }),
+            value.alarms.allSatisfy({ alarm in
+                (alarm.nextFireAt.map { AlarmDate.parse($0) != nil } ?? true)
+                    && alarm.repeatDays.allSatisfy { (0...6).contains($0) }
+            }),
             value.active.allSatisfy({
                 AlarmDate.parse($0.ringAt) != nil && AlarmDate.parse($0.expiresAt) != nil && $0.version >= 0
             })
