@@ -650,7 +650,9 @@ enum DisplayCorners {
                 guard let screen = window?.screen, screen.responds(to: NSSelectorFromString(key)),
                     let value = screen.value(forKey: key) as? CGFloat
                 else { return }
-                onRadius?(value)
+                DispatchQueue.main.async { [weak self] in
+                    self?.onRadius?(value)
+                }
             }
         }
     }
@@ -683,10 +685,14 @@ private struct CautionTapeWindow: UIViewRepresentable {
         private var shouldHide: Bool { !enabled || UIAccessibility.isGuidedAccessEnabled }
 
         func update(cornerRadius: CGFloat, enabled: Bool) {
+            let radiusChanged = self.cornerRadius != cornerRadius
+            let enabledChanged = self.enabled != enabled
             self.cornerRadius = cornerRadius
-            host?.rootView = CautionTapeBorder(cornerRadius: cornerRadius)
-            if self.enabled != enabled {
-                self.enabled = enabled
+            self.enabled = enabled
+            if radiusChanged {
+                host?.rootView = CautionTapeBorder(cornerRadius: cornerRadius, active: !shouldHide)
+            }
+            if enabledChanged {
                 applyGuidedAccess()
             }
         }
@@ -696,7 +702,8 @@ private struct CautionTapeWindow: UIViewRepresentable {
             guard let scene = window?.windowScene else { return tearDown() }
             guard overlay?.windowScene !== scene else { return }
             tearDown()
-            let host = UIHostingController(rootView: CautionTapeBorder(cornerRadius: cornerRadius))
+            let hide = shouldHide
+            let host = UIHostingController(rootView: CautionTapeBorder(cornerRadius: cornerRadius, active: !hide))
             host.view.backgroundColor = .clear
             let overlay = UIWindow(windowScene: scene)
             overlay.windowLevel = .alert + 1
@@ -706,7 +713,7 @@ private struct CautionTapeWindow: UIViewRepresentable {
             host.view.accessibilityElementsHidden = true
             overlay.backgroundColor = .clear
             overlay.rootViewController = host
-            overlay.isHidden = shouldHide
+            overlay.isHidden = hide
             self.overlay = overlay
             self.host = host
             // Starting or ending Guided Access also deactivates and reactivates the app, so
@@ -744,13 +751,16 @@ private struct CautionTapeWindow: UIViewRepresentable {
             let hide = shouldHide
             guard overlay.isHidden != hide else { return }
             if hide {
+                host?.rootView = CautionTapeBorder(cornerRadius: cornerRadius, active: false)
                 UIView.animate(withDuration: 0.25) {
                     overlay.alpha = 0
-                } completion: { _ in
+                } completion: { [weak self, weak overlay] _ in
+                    guard let self, let overlay, self.overlay === overlay else { return }
                     overlay.isHidden = self.shouldHide
                     overlay.alpha = 1
                 }
             } else {
+                host?.rootView = CautionTapeBorder(cornerRadius: cornerRadius, active: true)
                 overlay.alpha = 0
                 overlay.isHidden = false
                 UIView.animate(withDuration: 0.25) { overlay.alpha = 1 }
@@ -763,10 +773,14 @@ private struct CautionTapeWindow: UIViewRepresentable {
 /// unless the Display setting turns them off.
 private struct CautionTapeBorder: View {
     let cornerRadius: CGFloat
+    var active = true
     static let width: CGFloat = 14
     private static let stripe: CGFloat = 16
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var marching = false
+
+    private var shouldAnimate: Bool { active && !reduceMotion && scenePhase == .active }
 
     var body: some View {
         GeometryReader { proxy in
@@ -774,6 +788,7 @@ private struct CautionTapeBorder: View {
             // so the march is a cheap offset animation rather than per-frame drawing.
             let period = Self.stripe * 2
             Canvas { context, size in
+                guard size.width > 0, size.height > 0 else { return }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 1, green: 0.8, blue: 0)))
                 var x = -size.height
                 while x < size.width {
@@ -787,12 +802,17 @@ private struct CautionTapeBorder: View {
                     x += period
                 }
             }
-            .frame(width: proxy.size.width + period, height: proxy.size.height)
+            .frame(width: max(0, proxy.size.width + period), height: max(0, proxy.size.height))
             .offset(x: marching ? 0 : -period)
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { marching = true }
+            .frame(width: max(0, proxy.size.width), height: max(0, proxy.size.height), alignment: .leading)
+            .onChange(of: shouldAnimate, initial: true) { _, animate in
+                if animate {
+                    withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { marching = true }
+                } else {
+                    var reset = Transaction()
+                    reset.disablesAnimations = true
+                    withTransaction(reset) { marching = false }
+                }
             }
         }
         .mask {
@@ -806,14 +826,16 @@ private struct CautionTapeBorder: View {
     }
 }
 
-private struct TapeRing: Shape {
+struct TapeRing: Shape {
     let width: CGFloat
     let innerRadius: CGFloat
     func path(in rect: CGRect) -> Path {
         var path = Path(rect)
+        let inset = rect.insetBy(dx: width, dy: width)
+        guard !inset.isNull, inset.width > 0, inset.height > 0 else { return path }
+        let radius = min(max(0, innerRadius), inset.width / 2, inset.height / 2)
         path.addRoundedRect(
-            in: rect.insetBy(dx: width, dy: width), cornerSize: CGSize(width: innerRadius, height: innerRadius),
-            style: .continuous)
+            in: inset, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
         return path
     }
 }

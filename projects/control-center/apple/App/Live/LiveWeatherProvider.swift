@@ -9,13 +9,13 @@ struct LiveWeatherSnapshot: Equatable {
     let now: WeatherNow
     let hourly: [WeatherHour]
     var city: String { now.city }
-    var temperature: Int { Int(now.temp.rounded()) }
+    var temperature: Int { Self.boundedInt(now.temp) }
     var condition: String { now.cond }
-    var high: Int { Int(now.hi.rounded()) }
-    var low: Int { Int(now.lo.rounded()) }
-    var feels: Int { Int(now.feels.rounded()) }
-    var humidity: Int { Int(now.hum.rounded()) }
-    var wind: Int { Int(now.wind.rounded()) }
+    var high: Int { Self.boundedInt(now.hi) }
+    var low: Int { Self.boundedInt(now.lo) }
+    var feels: Int { Self.boundedInt(now.feels) }
+    var humidity: Int { Self.boundedInt(now.hum) }
+    var wind: Int { Self.boundedInt(now.wind) }
     var solarLabel: String { now.solarLabel }
     var solarValue: String { now.solarValue }
     var symbol: String { WeatherPresentation.symbol(icon: now.ic) }
@@ -23,10 +23,17 @@ struct LiveWeatherSnapshot: Equatable {
         hourly.prefix(12).enumerated().map { index, hour in
             HourForecast(
                 id: index, time: Self.hourLabel(hour, index: index, timeZone: .current),
-                temperature: Int(hour.temp.rounded()),
-                feels: Int(hour.feels.rounded()),
+                temperature: Self.boundedInt(hour.temp),
+                feels: Self.boundedInt(hour.feels),
                 symbol: WeatherPresentation.symbol(icon: hour.ic, isDay: hour.isDay))
         }
+    }
+    private static func boundedInt(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        let rounded = value.rounded()
+        if rounded <= -1_000_000 { return -1_000_000 }
+        if rounded >= 1_000_000 { return 1_000_000 }
+        return Int(rounded)
     }
     /// The server labels hours in its own zone; relabel from the instant so the strip matches the
     /// clock. `.current` is the panel time zone once `PanelTimeZone.apply` has run.

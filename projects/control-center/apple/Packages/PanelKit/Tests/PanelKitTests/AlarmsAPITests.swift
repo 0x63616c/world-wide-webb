@@ -90,3 +90,25 @@ private func alarmAPI(_ transport: AlarmTransport) -> AlarmsAPI {
     let snoozed = try await alarmAPI(AlarmTransport("snoozed")).list().active[0]
     #expect(!snoozed.isRinging(at: AlarmDate.parse("2099-01-01T07:10:00Z")!))
 }
+
+@Test func alarmsListRejectsOutOfRangeRepeatDays() async {
+    struct InvalidRepeatTransport: PanelTransport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let body = Data(
+                #"{"alarms":[{"id":"alm_bad","label":"Bad","time":"07:00","timeZone":"Etc/UTC","repeatDays":[7],"enabled":true}],"active":[],"next":null,"defaults":{"snoozeMinutes":9,"lightTarget":""},"serverNow":"2099-01-01T07:00:00Z"}"#
+                    .utf8)
+            return (
+                body,
+                HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"])!
+            )
+        }
+    }
+    let client = PanelAPIClient(
+        configuration: PanelConfiguration(baseURL: URL(string: "https://panel.example")!),
+        transport: InvalidRepeatTransport())
+    await #expect(throws: PanelAPIError.self) {
+        _ = try await AlarmsAPI(client: client).list()
+    }
+}

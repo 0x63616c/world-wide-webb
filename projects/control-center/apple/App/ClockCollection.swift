@@ -39,10 +39,11 @@ struct ClockTime {
 struct LiveClockLayer<Content: View>: View {
     let liveClock: (any HomeDataSource)?
     let date: Date
+    @Environment(\.scenePhase) private var scenePhase
     @ViewBuilder let content: (ClockTime) -> Content
     var body: some View {
         if let liveClock {
-            TimelineView(.animation) { _ in content(ClockTime(liveClock.now)) }
+            TimelineView(.animation(paused: scenePhase != .active)) { _ in content(ClockTime(liveClock.now)) }
         } else {
             content(ClockTime(date))
         }
@@ -126,7 +127,7 @@ struct ClockCorners: View {
     @ViewBuilder private func row(_ item: Item?, _ alignment: Alignment, _ y: CGFloat) -> some View {
         if let item {
             ClockComplication(text: item.text, faceHeight: layout.face.height, ink: ink, symbol: item.symbol)
-                .frame(width: layout.face.width - 2 * layout.inset, alignment: alignment)
+                .frame(width: max(0, layout.face.width - 2 * layout.inset), alignment: alignment)
                 .position(x: layout.face.midX, y: y)
         }
     }
@@ -162,9 +163,9 @@ struct PosterClockDial: View {
         GeometryReader { proxy in
             let layout = CardinalClockDial.Layout(size: proxy.size)
             let face = layout.face
-            let digit = min(face.height * 0.385, face.width * 0.30)
+            let digit = max(1, min(face.height * 0.385, face.width * 0.30))
             let edge = face.height * 0.06
-            let box = CGSize(width: face.width - 2 * layout.inset, height: face.height - 2 * edge)
+            let box = CGSize(width: max(0, face.width - 2 * layout.inset), height: max(0, face.height - 2 * edge))
             ZStack {
                 night ? Color.black : Self.blue
                 Group {
@@ -238,7 +239,7 @@ struct OrbitClockDial: View {
                 night ? Color.black : Self.orange
                 Circle().fill(night ? Color(white: 0.10) : .black)
                     .frame(width: unit * 0.86, height: unit * 0.86).position(center)
-                ForEach([hourOrbit, minuteOrbit], id: \.self) { radius in
+                ForEach(Array([hourOrbit, minuteOrbit].enumerated()), id: \.offset) { _, radius in
                     Circle().stroke(track, lineWidth: max(1.5, unit * 0.002))
                         .frame(width: radius * 2, height: radius * 2).position(center)
                 }
@@ -410,7 +411,7 @@ struct QuadClockDial: View {
             let layout = CardinalClockDial.Layout(size: proxy.size)
             let face = layout.face
             let gap = max(8, face.width * 0.012)
-            let tile = CGSize(width: (face.width - 3 * gap) / 2, height: (face.height - 3 * gap) / 2)
+            let tile = CGSize(width: max(0, (face.width - 3 * gap) / 2), height: max(0, (face.height - 3 * gap) / 2))
             let digits = Array(fixtureTime(date, format: "hhmm")).map(String.init)
             let items: [ClockCorners.Item?] = [
                 .init(text: info.date), info.alarmItem, info.nowItem, info.highLowItem,

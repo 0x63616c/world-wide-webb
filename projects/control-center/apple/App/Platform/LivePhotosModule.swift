@@ -120,8 +120,9 @@ struct AuthenticatedPhoto: View {
         GeometryReader { proxy in
             Group {
                 if let image {
+                    let isStrip = image.size.height > 0 && image.size.width / image.size.height < 0.45
                     Image(uiImage: image).resizable()
-                        .aspectRatio(contentMode: image.size.width / image.size.height < 0.45 ? .fit : mode)
+                        .aspectRatio(contentMode: isStrip ? .fit : mode)
                 } else if failed {
                     ContentUnavailableView("Photo unavailable", systemImage: "photo.badge.exclamationmark")
                 } else {
@@ -134,17 +135,24 @@ struct AuthenticatedPhoto: View {
             do {
                 let data = try await provider.image(photo)
                 try Task.checkCancellation()
-                guard let decoded = await Self.decode(data, maxPixels: thumbnailSize.map { Int($0 * displayScale) })
+                let maxPixels = thumbnailSize.map { max(1, Int(($0 * displayScale).rounded())) }
+                let filter = photo.filter
+                guard let rendered = await Self.decodeAndFilter(data, filter: filter, maxPixels: maxPixels)
                 else {
-                    failed = true
+                    if !Task.isCancelled { failed = true }
                     return
                 }
                 try Task.checkCancellation()
-                image = PhotoDisplayFilter.apply(photo.filter, to: decoded)
+                image = rendered
             } catch { if !Task.isCancelled { failed = true } }
         }
     }
-    nonisolated private static func decode(_ data: Data, maxPixels: Int?) async -> UIImage? {
+    nonisolated private static func decodeAndFilter(_ data: Data, filter: String?, maxPixels: Int?) async -> UIImage? {
+        guard let decoded = decode(data, maxPixels: maxPixels) else { return nil }
+        guard !Task.isCancelled else { return nil }
+        return PhotoDisplayFilter.apply(filter, to: decoded)
+    }
+    nonisolated private static func decode(_ data: Data, maxPixels: Int?) -> UIImage? {
         guard let maxPixels else { return UIImage(data: data) }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateThumbnailAtIndex(
@@ -162,7 +170,12 @@ struct AuthenticatedPhoto: View {
 /// The web stores raw pixels plus a CSS filter identifier. Apply its ordered
 /// color operations at display time, leaving cached bytes untouched.
 private enum PhotoDisplayFilter {
-    static func apply(_ name: String?, to image: UIImage) -> UIImage {
+    // Shared software CIContext avoids per-photo Metal allocations, main-thread stalls,
+    // and iOS background GPU execution kills when a photo task finishes mid-transition.
+    private static let context = CIContext(options: [.useSoftwareRenderer: true])
+
+    nonisolated static func apply(_ name: String?, to image: UIImage) -> UIImage {
+        guard let name else { return image }
         guard var source = CIImage(image: image) else { return image }
         func matrix(_ rows: [[Double]], offset: Double = 0) {
             let vector: ([Double]) -> CIVector = { CIVector(x: $0[0], y: $0[1], z: $0[2], w: 0) }
@@ -221,7 +234,7 @@ private enum PhotoDisplayFilter {
             multiply(0.92)
         default: return image
         }
-        guard let output = CIContext().createCGImage(source, from: source.extent) else { return image }
+        guard let output = context.createCGImage(source, from: source.extent) else { return image }
         return UIImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
     }
 }

@@ -95,6 +95,7 @@ struct CardinalClockDial: View {
     var timer: String? = nil
     /// When set, the hands follow this source's clock at display rate instead of `date`.
     var liveClock: (any HomeDataSource)? = nil
+    @Environment(\.scenePhase) private var scenePhase
     private var ink: Color { night ? Color(red: 0.94, green: 0.21, blue: 0.23) : .black }
     private var handColor: Color { night ? Color(white: 0.9) : .white }
 
@@ -128,10 +129,12 @@ struct CardinalClockDial: View {
     }
     @MainActor private static var metricsCache: [CGFloat: (ascent: CGFloat, descent: CGFloat)] = [:]
     @MainActor private static func verticalMetrics(_ size: CGFloat) -> (ascent: CGFloat, descent: CGFloat) {
-        if let cached = metricsCache[size] { return cached }
-        let font = roundedFont(size: size)
+        let clamped = max(1, size)
+        if let cached = metricsCache[clamped] { return cached }
+        if metricsCache.count >= 32 { metricsCache.removeAll(keepingCapacity: true) }
+        let font = roundedFont(size: clamped)
         let metrics = (CTFontGetAscent(font), CTFontGetDescent(font))
-        metricsCache[size] = metrics
+        metricsCache[clamped] = metrics
         return metrics
     }
 
@@ -163,11 +166,13 @@ struct CardinalClockDial: View {
                         y: face.minY + face.height * 0.07)
                     if let timer {
                         ClockComplication(text: timer, faceHeight: layout.face.height, ink: ink, symbol: "timer")
-                            .frame(width: layout.face.width - 2 * layout.inset, alignment: .leading)
+                            .frame(width: max(0, layout.face.width - 2 * layout.inset), alignment: .leading)
                             .position(x: layout.face.midX, y: face.minY + face.height * 0.915)
                     }
                     if let liveClock {
-                        TimelineView(.animation) { _ in hands(layout, at: liveClock.now) }
+                        TimelineView(.animation(paused: scenePhase != .active)) { _ in
+                            hands(layout, at: liveClock.now)
+                        }
                     } else {
                         hands(layout, at: date)
                     }
@@ -179,7 +184,7 @@ struct CardinalClockDial: View {
 
     private func complication(_ text: String, layout: Layout, alignment: Alignment, y: CGFloat) -> some View {
         ClockComplication(text: text, faceHeight: layout.face.height, ink: ink)
-            .frame(width: layout.face.width - 2 * layout.inset, alignment: alignment)
+            .frame(width: max(0, layout.face.width - 2 * layout.inset), alignment: alignment)
             .position(x: layout.face.midX, y: y)
     }
 
@@ -187,10 +192,10 @@ struct CardinalClockDial: View {
         let metrics = Self.verticalMetrics(layout.fontSize)
         let baseline = glyphTop + layout.digitHeight
         return Text(text)
-            .font(.system(size: layout.fontSize, weight: Self.weight, design: .rounded))
+            .font(.system(size: max(1, layout.fontSize), weight: Self.weight, design: .rounded))
             .foregroundStyle(ink).fixedSize()
             .frame(
-                width: layout.face.width - layout.inset * 2, height: metrics.ascent + metrics.descent,
+                width: max(0, layout.face.width - layout.inset * 2), height: max(0, metrics.ascent + metrics.descent),
                 alignment: alignment
             )
             .offset(x: layout.face.minX + layout.inset, y: baseline - metrics.ascent)
@@ -228,9 +233,9 @@ struct CardinalClockDial: View {
     private func hand(length: CGFloat, width: CGFloat, degrees: Double) -> some View {
         let neck = width * 1.6
         return VStack(spacing: 0) {
-            Capsule().fill(handColor).frame(width: width, height: length - neck + width / 2)
-            Rectangle().fill(handColor).frame(width: width * 0.36, height: neck - width / 2)
-        }.frame(height: length)
+            Capsule().fill(handColor).frame(width: width, height: max(0, length - neck + width / 2))
+            Rectangle().fill(handColor).frame(width: width * 0.36, height: max(0, neck - width / 2))
+        }.frame(height: max(0, length))
             .offset(y: -length / 2).rotationEffect(.degrees(degrees))
             .modifier(HandShadow())
     }

@@ -7,6 +7,7 @@ struct WifiModule: View {
     let provider: LiveWifiProvider
     @State private var flipped = false
     @State private var passwordVisible = false
+    @State private var cachedQR: (payload: String, image: CGImage)?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelCanvasProfile) private var canvas
@@ -14,7 +15,9 @@ struct WifiModule: View {
     private var compact: Bool { canvas == .compact }
 
     private var qrImage: CGImage? {
-        provider.qrPayload.flatMap { GuestWifiCode.render(payload: $0) }
+        guard let payload = provider.qrPayload else { return nil }
+        if cachedQR?.payload == payload { return cachedQR?.image }
+        return GuestWifiCode.render(payload: payload)
     }
 
     var body: some View {
@@ -40,7 +43,14 @@ struct WifiModule: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background(.black).foregroundStyle(.white)
-        .onChange(of: provider.qrPayload) { _, _ in reset() }
+        .onChange(of: provider.qrPayload, initial: true) { _, payload in
+            if let payload, let rendered = GuestWifiCode.render(payload: payload) {
+                cachedQR = (payload, rendered)
+            } else {
+                cachedQR = nil
+            }
+            reset()
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reset() } }
         .onDisappear { reset() }
     }
@@ -68,11 +78,12 @@ struct WifiModule: View {
 
     /// White card with the code (whole physical pixels per module) above the network name.
     private func front(qr: CGImage, width: CGFloat, height: CGFloat) -> some View {
-        let modules = CGFloat(qr.width)
-        let pixelsPerModule = max(1, floor(width * 0.78 * displayScale / modules))
-        let codeSide = modules * pixelsPerModule / displayScale
+        let modules = max(1, CGFloat(qr.width))
+        let scale = max(1, displayScale)
+        let pixelsPerModule = max(1, floor(width * 0.78 * scale / modules))
+        let codeSide = max(0, modules * pixelsPerModule / scale)
         // Equal white margin above and beside the code; the name sits centred below.
-        let margin = (width - codeSide) / 2
+        let margin = max(0, (width - codeSide) / 2)
         return VStack(spacing: 0) {
             Image(decorative: qr, scale: 1)
                 .resizable().interpolation(.none)
@@ -158,13 +169,17 @@ private struct WifiFlipFace: ViewModifier, @MainActor Animatable {
 }
 
 enum GuestWifiCode {
+    // Software renderer avoids Metal command buffers during background scene transitions
+    // and reuses one context instead of allocating a fresh CIContext per body evaluation.
+    private static let context = CIContext(options: [.useSoftwareRenderer: true])
+
     static func render(payload: String) -> CGImage? {
         guard !payload.isEmpty else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(payload.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        return context.createCGImage(output, from: output.extent)
     }
 }
 

@@ -9,11 +9,9 @@ struct WifiController: View {
                     Text("Scan to join").font(.system(size: min(28, proxy.size.width * 0.065), weight: .medium))
                         .padding(.bottom, 8)
                     if let image = WifiQRCode.render(wifi) {
+                        let side = max(0, min(proxy.size.width - 48, proxy.size.height * 0.66))
                         WifiQRHero(image: image)
-                            .frame(
-                                width: min(proxy.size.width - 48, proxy.size.height * 0.66),
-                                height: min(proxy.size.width - 48, proxy.size.height * 0.66)
-                            )
+                            .frame(width: side, height: side)
                             .padding(.bottom, 10)
                     }
                     Text(ssid).font(.system(size: min(44, proxy.size.width * 0.09), weight: .semibold)).textSelection(

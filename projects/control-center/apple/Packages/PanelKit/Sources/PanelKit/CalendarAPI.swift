@@ -127,14 +127,26 @@ public actor EventKitCalendarStore: CalendarEventStore {
     public func calendars() throws -> [CalendarInfo] {
         guard authorization() == .fullAccess else { throw CalendarAPIError.accessDenied }
         return store().calendars(for: .event).map { calendar in
-            let rgb = calendar.cgColor.converted(
-                to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)
-            let components = rgb?.components ?? [0.5, 0.5, 0.5, 1]
+            let color = Self.rgbComponents(for: calendar.cgColor)
+            let source: EKSource? = calendar.source
             return CalendarInfo(
                 id: calendar.calendarIdentifier, title: calendar.title,
-                sourceID: calendar.source.sourceIdentifier, sourceTitle: calendar.source.title,
-                red: Double(components[0]), green: Double(components[1]), blue: Double(components[2]))
+                sourceID: source?.sourceIdentifier ?? "", sourceTitle: source?.title ?? "",
+                red: color.red, green: color.green, blue: color.blue)
         }
+    }
+
+    /// EventKit bridges `EKCalendar.cgColor` as an IUO that can be nil during sync or
+    /// on subscribed/special calendars. Convert safely to sRGB with a neutral fallback.
+    static func rgbComponents(for cgColor: CGColor?) -> (red: Double, green: Double, blue: Double) {
+        if let cgColor,
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let rgb = cgColor.converted(to: space, intent: .defaultIntent, options: nil),
+            let components = rgb.components, components.count >= 3
+        {
+            return (Double(components[0]), Double(components[1]), Double(components[2]))
+        }
+        return (0.5, 0.5, 0.5)
     }
 
     public func events(in interval: DateInterval) throws -> [CalendarEvent] {

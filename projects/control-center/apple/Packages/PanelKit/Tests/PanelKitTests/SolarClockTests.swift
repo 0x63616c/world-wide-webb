@@ -46,6 +46,32 @@ import Testing
     }
     @Test func acceptsBothProviderTimestampFormats() {
         #expect(SolarClock.timestamp("2026-11-02T16:59:00-08:00") == SolarClock.timestamp("2026-11-03T00:59:00.000Z"))
+        #expect(SolarClock.timestamp("2026-12-29T23:31:35.946789Z") != nil)
+        #expect(SolarClock.timestamp("2026-12-29T23:31:35Z") != nil)
         #expect(SolarClock.timestamp("invalid") == nil)
+    }
+    @Test func timestampParsingIsThreadSafeUnderConcurrentLoad() async {
+        let samples = [
+            "2026-11-02T16:59:00-08:00",
+            "2026-11-03T00:59:00.000Z",
+            "2026-12-29T23:31:35.946789Z",
+            "2026-12-29T23:31:35Z",
+            "invalid",
+        ]
+        await withTaskGroup(of: Int.self) { group in
+            for _ in 0..<16 {
+                group.addTask {
+                    var valid = 0
+                    for iteration in 0..<250 {
+                        let sample = samples[iteration % samples.count]
+                        if SolarClock.timestamp(sample) != nil { valid += 1 }
+                    }
+                    return valid
+                }
+            }
+            var total = 0
+            for await count in group { total += count }
+            #expect(total == 16 * 200)
+        }
     }
 }

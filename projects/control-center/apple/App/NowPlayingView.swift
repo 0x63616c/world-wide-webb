@@ -42,23 +42,22 @@ struct NowPlayingView: View {
                             ) { if let openRooms { openRooms() } else { choosingRoom = true } }
                         }.padding(.horizontal, compact ? 20 : 40).padding(.top, compact ? 16 : 32)
                         Spacer(minLength: 18)
-                        artwork(room).frame(
-                            width: compact ? min(proxy.size.width - 64, proxy.size.height * 0.39) : 440,
-                            height: compact ? min(proxy.size.width - 64, proxy.size.height * 0.39) : 440
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                        .shadow(color: .black.opacity(0.28), radius: 36, y: 20)
+                        let artSide = compact ? max(0, min(proxy.size.width - 64, proxy.size.height * 0.39)) : 440
+                        let contentWidth = compact ? max(0, proxy.size.width - 48) : 440
+                        artwork(room).frame(width: artSide, height: artSide)
+                            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                            .shadow(color: .black.opacity(0.28), radius: 36, y: 20)
                         VStack(alignment: .leading, spacing: 7) {
                             Text(room.trackTitle ?? room.sourceLabel ?? "Nothing playing")
                                 .font(.system(size: compact ? 25 : 32, weight: .semibold)).lineLimit(1)
                                 .minimumScaleFactor(0.7)
                             Text(room.trackArtist ?? " ").font(.system(size: compact ? 19 : 24)).foregroundStyle(
                                 .primary)
-                        }.frame(width: compact ? proxy.size.width - 48 : 440, alignment: .leading).padding(
+                        }.frame(width: contentWidth, alignment: .leading).padding(
                             .top, compact ? 16 : 20)
                         if showsPlaybackPosition(room) {
                             PlaybackScrubber(store: store, room: room)
-                                .frame(width: compact ? proxy.size.width - 48 : 440).padding(.top, compact ? 14 : 18)
+                                .frame(width: contentWidth).padding(.top, compact ? 14 : 18)
                         }
                         HStack(spacing: compact ? 30 : 76) {
                             transport("backward.end.fill", label: "Previous track", command: .previous, room: room)
@@ -91,7 +90,7 @@ struct NowPlayingView: View {
                                 Spacer()
                                 Text("\(volumeValue(room))%").monospacedDigit()
                             }.font(.system(size: 20, weight: .medium)).foregroundStyle(.primary)
-                        }.frame(width: compact ? proxy.size.width - 48 : 440).padding(.top, 8)
+                        }.frame(width: contentWidth).padding(.top, 8)
                         Spacer(minLength: compact ? 16 : 24)
                     }
                 }.frame(width: proxy.size.width, height: proxy.size.height)

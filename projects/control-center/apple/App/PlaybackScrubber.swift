@@ -14,16 +14,22 @@ struct PlaybackScrubber: View {
                         Capsule().fill(.white.opacity(0.22))
                         Capsule().fill(.white.opacity(0.9))
                             .frame(
-                                width: proxy.size.width
-                                    * (room.durationSeconds > 0 ? position / room.durationSeconds : 0))
+                                width: max(
+                                    0,
+                                    proxy.size.width
+                                        * (room.durationSeconds > 0
+                                            ? min(1, max(0, position / room.durationSeconds)) : 0)
+                                ))
                     }.frame(height: dragPosition == nil ? 5 : 12)
                         .frame(height: 44).contentShape(Rectangle())
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
+                                    let width = max(1, proxy.size.width)
+                                    let fraction = min(1, max(0, value.location.x / width))
                                     dragPosition = min(
                                         room.durationSeconds,
-                                        max(0, value.location.x / proxy.size.width * room.durationSeconds))
+                                        max(0, fraction * room.durationSeconds))
                                 }.onEnded { _ in
                                     if let dragPosition { store.send(.seek(room.id, dragPosition)) }
                                     dragPosition = nil
@@ -45,7 +51,8 @@ struct PlaybackScrubber: View {
         }
     }
     static func time(_ seconds: Double) -> String {
-        let value = Int(max(0, seconds))
+        guard seconds.isFinite else { return "0:00" }
+        let value = Int(min(Double(Int.max / 2), max(0, seconds)))
         return String(format: "%d:%02d", value / 60, value % 60)
     }
 }

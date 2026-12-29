@@ -30,7 +30,7 @@ actor PhotoBoothCaptureSession {
         let input = try AVCaptureDeviceInput(device: camera)
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        session.sessionPreset = .photo
+        if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
         guard session.canAddInput(input), session.canAddOutput(output) else { throw Failure.configuration }
         session.addInput(input)
         session.addOutput(output)
@@ -45,24 +45,29 @@ actor PhotoBoothCaptureSession {
         if pending == nil && session.isRunning { session.stopRunning() }
     }
     func capture(angle: CGFloat, quiet: Bool = false) async throws -> Data {
-        guard pending == nil, session.isRunning else { throw Failure.capture }
-        return try await withCheckedThrowingContinuation { continuation in
-            pending = continuation
-            captureID += 1
-            let id = captureID
-            let processor = BoothPhotoProcessor { result in Task { await self.complete(id: id, result) } }
-            self.processor = processor  // Retain the delegate through processing.
-            if let connection = output.connection(with: .video) {
+        guard pending == nil, session.isRunning,
+            let connection = output.connection(with: .video), connection.isActive, connection.isEnabled,
+            output.availablePhotoCodecTypes.contains(.jpeg)
+        else { throw Failure.capture }
+        captureID += 1
+        let id = captureID
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pending = continuation
+                let processor = BoothPhotoProcessor { result in Task { await self.complete(id: id, result) } }
+                self.processor = processor  // Retain the delegate through processing.
                 if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
                 if connection.isVideoMirroringSupported {
                     connection.automaticallyAdjustsVideoMirroring = false
                     connection.isVideoMirrored = device?.position == .front
                 }
+                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                settings.photoQualityPrioritization = .balanced
+                settings.isShutterSoundSuppressionEnabled = quiet && output.isShutterSoundSuppressionSupported
+                output.capturePhoto(with: settings, delegate: processor)
             }
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-            settings.photoQualityPrioritization = .balanced
-            settings.isShutterSoundSuppressionEnabled = quiet && output.isShutterSoundSuppressionSupported
-            output.capturePhoto(with: settings, delegate: processor)
+        } onCancel: {
+            Task { await self.complete(id: id, .failure(CancellationError())) }
         }
     }
     private func complete(id: UInt64, _ result: Result<Data, Error>) {
@@ -117,7 +122,9 @@ private final class BoothPhotoProcessor: NSObject, AVCapturePhotoCaptureDelegate
         _ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
         error: Error?
     ) {
-        if let error { complete(.failure(error)) }
+        // Always complete on finish so an interrupted capture that skips didFinishProcessingPhoto
+        // never leaks the CheckedContinuation or deadlocks subsequent captures.
+        complete(.failure(error ?? PhotoBoothCaptureSession.Failure.capture))
     }
 }
 
@@ -129,6 +136,7 @@ struct PhotoBoothPreview: UIViewRepresentable {
         Preview(session: capture.session, device: device, rotation: rotation)
     }
     func updateUIView(_ view: Preview, context: Context) {}
+    static func dismantleUIView(_ view: Preview, coordinator: ()) { view.tearDown() }
     final class Preview: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         private var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
@@ -166,5 +174,13 @@ struct PhotoBoothPreview: UIViewRepresentable {
             }
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        func tearDown() {
+            observation?.invalidate()
+            observation = nil
+            captureObservation?.invalidate()
+            captureObservation = nil
+            coordinator = nil
+            preview.session = nil
+        }
     }
 }

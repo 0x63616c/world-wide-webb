@@ -164,9 +164,9 @@ struct ClockController: View {
         store.upcomingAlarm(at: store.now).map { ($0.alarm, $0.due) }
     }
     private func days(_ values: Set<Int>) -> String {
-        values.isEmpty
-            ? "Once"
-            : values.sorted().map { ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][$0] }.joined(separator: " · ")
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let valid = values.filter { names.indices.contains($0) }.sorted()
+        return valid.isEmpty ? "Once" : valid.map { names[$0] }.joined(separator: " · ")
     }
 }
 struct AlarmEditor: View {

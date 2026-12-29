@@ -52,4 +52,12 @@ import Testing
         #expect(PanelCountdown(duration: .infinity).duration == 900)
         #expect(PanelCountdown(duration: -10).duration == 1)
     }
+    @Test func decodingCorruptedZeroOrNegativeDurationClampsSafely() throws {
+        let zero = try JSONDecoder().decode(
+            PanelCountdown.self, from: Data(#"{"duration":0,"finished":false}"#.utf8))
+        #expect(zero.duration == 1)
+        let negative = try JSONDecoder().decode(
+            PanelCountdown.self, from: Data(#"{"duration":-42,"finished":false}"#.utf8))
+        #expect(negative.duration == 1)
+    }
 }

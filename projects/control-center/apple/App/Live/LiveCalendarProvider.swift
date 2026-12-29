@@ -21,6 +21,8 @@ import PanelKit
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private static var formatterCache: [String: DateFormatter] = [:]
 
     init(
         api: CalendarAPI = CalendarAPI(), now: @escaping () -> Date = Date.init,
@@ -44,9 +46,10 @@ import PanelKit
             if refreshAgain {
                 refreshAgain = false
                 let retryGeneration = self.generation
-                Task {
-                    guard retryGeneration == self.generation else { return }
-                    await refresh()
+                retryTask?.cancel()
+                retryTask = Task { [weak self] in
+                    guard let self, retryGeneration == self.generation, !Task.isCancelled else { return }
+                    await self.refresh()
                 }
             }
         }
@@ -179,6 +182,8 @@ import PanelKit
 
     func stop() {
         refreshAgain = false
+        retryTask?.cancel()
+        retryTask = nil
         generation += 1
         clear()  // Never display cached private events on foreground re-entry.
     }
@@ -214,11 +219,16 @@ import PanelKit
     }
 
     private static func format(_ date: Date, _ format: String, calendar: Calendar) -> String {
+        let locale = Locale.current
+        let key = "\(format)|\(calendar.identifier)|\(calendar.timeZone.identifier)|\(locale.identifier)"
+        if let cached = formatterCache[key] { return cached.string(from: date) }
+        if formatterCache.count >= 32 { formatterCache.removeAll(keepingCapacity: true) }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
-        formatter.locale = .current
+        formatter.locale = locale
         formatter.dateFormat = format
+        formatterCache[key] = formatter
         return formatter.string(from: date)
     }
 }

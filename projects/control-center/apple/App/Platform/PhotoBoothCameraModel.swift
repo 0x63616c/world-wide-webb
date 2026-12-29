@@ -34,6 +34,7 @@ import SwiftUI
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let capturePhoto: (@MainActor () async throws -> Data)?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private var saveGeneration = 0
     @ObservationIgnored private var retainsPreview = false
     var hasUnsavedPhoto: Bool { unsaved != nil && !saving }
     var usesTestCamera: Bool { capturePhoto != nil }
@@ -159,42 +160,52 @@ import SwiftUI
     @discardableResult func saveCapturedPhoto(_ data: Data, at date: Date, keepPreview: Bool = false) -> Task<
         Void, Never
     > {
+        saveTask?.cancel()
+        saveGeneration += 1
+        let token = saveGeneration
         retainsPreview = keepPreview
         capturedAt = date
         unsaved = data
         preview = UIImage(data: data)
         saving = true
-        let task = Task { await upload() }
+        let task = Task { await upload(token: token) }
         saveTask = task
         return task
     }
     @discardableResult func retrySave() -> Task<Void, Never>? {
         guard unsaved != nil, !saving else { return nil }
+        saveGeneration += 1
+        let token = saveGeneration
         saving = true
-        let task = Task { await upload() }
+        let task = Task { await upload(token: token) }
         saveTask = task
         return task
     }
-    private func upload() async {
+    private func upload(token: Int) async {
         guard let data = unsaved else {
-            saving = false
+            if saveGeneration == token { saving = false }
             return
         }
         error = nil
         do {
             try await api.savePhoto(jpeg: data, capturedAt: capturedAt)
+            guard !Task.isCancelled, saveGeneration == token else { return }
             unsaved = nil
             saved = true
             AccessibilityNotification.Announcement("Photo saved").post()
             await photos.refresh()
             try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, saveGeneration == token else { return }
             if !retainsPreview { preview = nil }
             saved = false
+        } catch is CancellationError {
+            return
         } catch {
+            guard saveGeneration == token else { return }
             self.error = "Couldn’t save the photo. Try again."
             PanelEventLog.shared.record(category: "platform", action: "camera.save", outcome: "error")
         }
-        saving = false
+        if saveGeneration == token { saving = false }
     }
     func dismissSavedPreview() {
         if hasSavedStrip {
@@ -204,6 +215,10 @@ import SwiftUI
     }
 
     func discard() {
+        saveGeneration += 1
+        saveTask?.cancel()
+        saveTask = nil
+        saving = false
         unsaved = nil
         preview = nil
         error = nil

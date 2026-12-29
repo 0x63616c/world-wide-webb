@@ -45,7 +45,7 @@ struct NextAlarmWidget: Widget {
     }
 
     @ViewBuilder private func countdown(_ context: ActivityViewContext<NextAlarmAttributes>) -> some View {
-        if context.isStale {
+        if context.isStale || context.state.updatedAt >= context.state.fireAt {
             Text("Due")
         } else {
             Text(timerInterval: context.state.updatedAt...context.state.fireAt, countsDown: true)

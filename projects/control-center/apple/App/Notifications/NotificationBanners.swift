@@ -158,8 +158,8 @@ struct NotificationBanners: View {
             isActivePresenter
         }
         .sensoryFeedback(.selection, trigger: center.openFeedback) { _, _ in isActivePresenter }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+        .task(id: "\(scenePhase)-\(!items.isEmpty)") {
+            guard scenePhase == .active, !items.isEmpty else { return }
             let clock = ContinuousClock()
             var previous = clock.now
             while !Task.isCancelled {
@@ -168,9 +168,11 @@ struct NotificationBanners: View {
                 let elapsed = previous.duration(to: instant).components
                 previous = instant
                 guard isActivePresenter else { continue }
+                let current = items
+                guard !current.isEmpty else { return }
                 center.advanceBanners(
                     by: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18,
-                    visibleIDs: Set(items.prefix(expanded ? items.count : 1).map(\.id)), paused: pauseTimers)
+                    visibleIDs: Set(current.prefix(expanded ? current.count : 1).map(\.id)), paused: pauseTimers)
             }
         }
     }

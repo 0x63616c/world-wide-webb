@@ -22,17 +22,11 @@ public enum SolarClock {
         return (weatherSymbol?.contains("moon") ?? false) || hour < 7 || hour >= 18
     }
     public static func timestamp(_ value: String) -> Date? {
-        fractionalParser.date(from: value) ?? wholeSecondParser.date(from: value)
+        (try? fractionalStyle.parse(value)) ?? (try? wholeSecondStyle.parse(value))
     }
-    // ISO8601DateFormatter is thread-safe once configured; reuse avoids per-read allocation.
-    nonisolated(unsafe) private static let fractionalParser: ISO8601DateFormatter = {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser
-    }()
-    nonisolated(unsafe) private static let wholeSecondParser: ISO8601DateFormatter = {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime]
-        return parser
-    }()
+
+    // Date.ISO8601FormatStyle is a Sendable value type, safe for concurrent reads
+    // across MainActor clock rendering and background API polling.
+    private static let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeSecondStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 }

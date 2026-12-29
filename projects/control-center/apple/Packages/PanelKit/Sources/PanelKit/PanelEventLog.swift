@@ -69,7 +69,8 @@ public final class PanelEventLog: @unchecked Sendable {
         changeScheduled = true
         if fileURL != nil && !writeScheduled {
             writeScheduled = true
-            writer.asyncAfter(deadline: .now() + 1) { [self] in persist() }
+            // Coalesce disk writes on an always-on panel to avoid rewriting events.json every second.
+            writer.asyncAfter(deadline: .now() + 30) { [self] in persist() }
         }
         lock.unlock()
         if shouldNotify {
@@ -80,6 +81,12 @@ public final class PanelEventLog: @unchecked Sendable {
                 Foundation.NotificationCenter.default.post(name: Self.changedNotification, object: nil)
             }
         }
+    }
+
+    /// Persist buffered events immediately (for example before entering the background).
+    public func flush() {
+        guard fileURL != nil else { return }
+        writer.async { [self] in persist() }
     }
 
     private func persist() {
@@ -99,7 +106,9 @@ public final class PanelEventLog: @unchecked Sendable {
             lock.lock()
             storageFailed = true
             lock.unlock()
-            Foundation.NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+            DispatchQueue.main.async {
+                Foundation.NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+            }
         }
     }
 

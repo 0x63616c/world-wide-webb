@@ -102,10 +102,13 @@ private struct TeslaMileageView: View {
         return first.addingTimeInterval(-padding)...last.addingTimeInterval(padding)
     }
     private var mileageDomain: ClosedRange<Double> {
-        let minimum = points.map(\.miles).min() ?? 0
-        let maximum = points.map(\.miles).max() ?? minimum
+        let finite = points.map(\.miles).filter(\.isFinite)
+        let minimum = finite.min() ?? 0
+        let maximum = finite.max() ?? minimum
         let padding = max(1, (maximum - minimum) * 0.08)
-        return max(0, minimum - padding)...(maximum + padding)
+        let lower = max(0, minimum - padding)
+        let upper = max(lower + 1, maximum + padding)
+        return lower...upper
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -140,7 +143,11 @@ private struct TeslaMileageView: View {
     private func load() async {
         loading = true
         do {
-            points = try await provider.mileageHistory().sorted { $0.timestamp < $1.timestamp }
+            var seen = Set<Double>()
+            points = try await provider.mileageHistory()
+                .filter { $0.timestamp.isFinite && $0.miles.isFinite }
+                .sorted { $0.timestamp < $1.timestamp }
+                .filter { seen.insert($0.timestamp).inserted }
             failed = false
         } catch {
             failed = true

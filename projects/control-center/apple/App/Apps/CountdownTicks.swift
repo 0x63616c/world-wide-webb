@@ -68,7 +68,7 @@ struct AlarmPerimeter {
     /// Center a gap on every corner. Keep the spacing near each corner
     /// symmetric and spread the small spacing correction over each edge.
     func tickDistances(count: Int, cornerFanTicks: Int? = nil) -> [CGFloat] {
-        guard count > 0 else { return [] }
+        guard count > 0, length > 0 else { return [] }
         guard let cornerFanTicks, count >= 8, count.isMultiple(of: 4) else {
             return (0..<count).map { length * CGFloat($0) / CGFloat(count) }
         }
@@ -80,6 +80,7 @@ struct AlarmPerimeter {
         let verticalCount = max(1, min(sidePairs - 1, 2 * Int((CGFloat(count) * down / length / 2).rounded(.down)) + 1))
         let horizontalCount = sidePairs - verticalCount
         let spacing = length / CGFloat(count)
+        guard spacing > 0 else { return [] }
         let segments = [
             (horizontalCount, across), (verticalCount, down),
             (horizontalCount, across), (verticalCount, down),
@@ -134,6 +135,9 @@ struct AlarmPerimeter {
     }
 
     func sample(at distance: CGFloat) -> Sample {
+        guard length > 0 else {
+            return Sample(point: CGPoint(x: size.width / 2, y: 0), normal: CGVector(dx: 0, dy: -1))
+        }
         let r = radius
         let w = size.width
         let h = size.height
@@ -157,7 +161,7 @@ struct AlarmPerimeter {
                         CGPoint(x: w - r, y: r), CGPoint(x: w - r, y: h - r),
                         CGPoint(x: r, y: h - r), CGPoint(x: r, y: r),
                     ]
-                    let angle = CGFloat(corner - 1) * .pi / 2 + remaining / r
+                    let angle = CGFloat(corner - 1) * .pi / 2 + (r > 0 ? remaining / r : 0)
                     let normal = CGVector(dx: cos(angle), dy: sin(angle))
                     return Sample(
                         point: CGPoint(

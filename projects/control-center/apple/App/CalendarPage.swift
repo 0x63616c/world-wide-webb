@@ -357,14 +357,14 @@ struct CalendarPage: View {
                         }
                     }
                     GeometryReader { proxy in
-                        let lane = proxy.size.width - gutter
+                        let lane = max(0, proxy.size.width - gutter)
                         ForEach(slots) { slot in
                             if let entry = timed.first(where: { $0.id == slot.id }) {
-                                let height = CGFloat(slot.end - slot.start) / 60 * hourHeight - 3
+                                let height = max(0, CGFloat(slot.end - slot.start) / 60 * hourHeight - 3)
                                 block(entry, height: height)
-                                    .frame(width: lane / CGFloat(slot.columns) - 4, height: height)
+                                    .frame(width: max(0, lane / CGFloat(max(1, slot.columns)) - 4), height: height)
                                     .offset(
-                                        x: gutter + lane * CGFloat(slot.column) / CGFloat(slot.columns),
+                                        x: gutter + lane * CGFloat(slot.column) / CGFloat(max(1, slot.columns)),
                                         y: CGFloat(slot.start) / 60 * hourHeight + 1)
                             }
                         }
@@ -506,14 +506,19 @@ struct CalendarPage: View {
 private struct DismissSwipeBlocker: UIViewRepresentable {
     func makeUIView(context: Context) -> Probe { Probe() }
     func updateUIView(_ view: Probe, context: Context) {}
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.detach() }
 
     final class Probe: UIView, UIGestureRecognizerDelegate {
         private let pan = UIPanGestureRecognizer()
 
+        func detach() {
+            pan.view?.removeGestureRecognizer(pan)
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
-            pan.view?.removeGestureRecognizer(pan)
+            detach()
             guard window != nil else { return }
             var responder: UIResponder? = self
             while let next = responder?.next {
