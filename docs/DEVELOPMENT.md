@@ -50,7 +50,7 @@ CI selector tests; `scripts/dev doctor` reports a missing PyYAML dependency.
 | --- | --- |
 | `scripts/dev list` | List every project. |
 | `scripts/dev setup <project>` | Install pinned tools and shared Python requirements, then run project setup. |
-| `scripts/dev check <project>` | Run its local handler. Standard iOS apps run package tests when declared and an unsigned simulator build; Folding, Callkeep, Control Center, Golink and Homelab use their own handlers. |
+| `scripts/dev check <project>` | Run its local handler. Standard iOS apps run package tests when declared and an unsigned simulator build; Folding, Callkeep, Control Center and Homelab use their own handlers. |
 | `scripts/dev homelab <area>` | Run focused Homelab planner, activation or backup tests. |
 | `scripts/dev affected <base>` | Resolve affected apps for verification from committed changes. |
 | `scripts/dev doctor` | Report missing shared tools; product pins, Apple runtimes and account readiness are checked in their own workflows. |

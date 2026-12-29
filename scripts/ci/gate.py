@@ -16,8 +16,6 @@ def verify(needs):
         "tendr",
         "tapes",
         "callkeep",
-        "golink",
-        "minecraft",
         "homelab",
         "sites",
         "typecheck",

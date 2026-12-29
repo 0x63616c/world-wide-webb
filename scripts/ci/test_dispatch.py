@@ -30,12 +30,6 @@ class DispatchTests(unittest.TestCase):
     def test_docs_and_unrelated_products_do_not_run(self):
         self.assertEqual(dispatch(["docs/example.md"], CONFIGURATION)["products"], [])
         self.assertEqual(
-            dispatch(["projects/minecraft/src/client/java/dev/calum/mctuner/MinecraftTuner.java"], CONFIGURATION)[
-                "products"
-            ],
-            ["minecraft"],
-        )
-        self.assertEqual(
             dispatch(["projects/folding/apps/ios/App/FoldingScreens.swift"], CONFIGURATION)["products"], ["folding"]
         )
         self.assertEqual(
@@ -49,7 +43,7 @@ class DispatchTests(unittest.TestCase):
 
     def test_security_follows_languages_not_products(self):
         self.assertEqual(
-            dispatch(["projects/golink-safari/Extension/redirect.js"], CONFIGURATION)["security_languages"], []
+            dispatch(["projects/folding/apps/ios/App/FoldingScreens.swift"], CONFIGURATION)["security_languages"], []
         )
         self.assertEqual(
             dispatch(["projects/folding/backend/crates/worker/src/lib.rs"], CONFIGURATION)["security_languages"],
@@ -65,8 +59,6 @@ class DispatchTests(unittest.TestCase):
                 "tendr",
                 "tapes",
                 "callkeep",
-                "golink",
-                "minecraft",
                 "homelab",
                 "sites",
                 "typecheck",
@@ -98,8 +90,6 @@ class DispatchTests(unittest.TestCase):
                 "control-center",
                 "folding",
                 "callkeep",
-                "golink",
-                "minecraft",
                 "homelab",
                 "sites",
             )

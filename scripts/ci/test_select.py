@@ -25,11 +25,15 @@ class SelectionTests(unittest.TestCase):
         result = selection.select(["projects/folding/site/index.html"], CONFIG)
         self.assertNotIn("sites.pages", result["verify"])
 
-    def test_safari_extension_isolated_from_apps_and_homelab_delivery(self):
-        for path in ["projects/golink-safari/Extension/redirect.js", ".github/workflows/golink-safari-ci.yml"]:
+    def test_retired_projects_are_ignored_without_unmapped_errors(self):
+        for path in [
+            "projects/golink-safari/Extension/redirect.js",
+            ".github/workflows/golink-safari-ci.yml",
+            "projects/minecraft/src/client/java/dev/calum/mctuner/MinecraftTuner.java",
+        ]:
             with self.subTest(path=path):
                 result = selection.select([path], CONFIG)
-                self.assertEqual(result["verify"], ["golink.safari"])
+                self.assertEqual(result["verify"], [])
                 self.assertEqual(result["delivery_candidates"], [])
                 self.assertEqual(result["unmapped"], [])
 

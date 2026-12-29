@@ -2,6 +2,9 @@
   "version": 1,
   "retired_paths": [
     "projects/golden-pixel/**",
+    "projects/golink-safari/**",
+    "projects/minecraft/**",
+    ".github/workflows/golink-safari-ci.yml",
     "projects/folding/.cursor/**",
     "projects/folding/.githooks/**",
     ".config/aseprite/**",
@@ -18,14 +21,6 @@
   ],
   "shared_verify": [],
   "units": {
-    "minecraft.mod": {
-      "paths": ["projects/minecraft/**"],
-      "delivery": null
-    },
-    "golink.safari": {
-      "paths": ["projects/golink-safari/**"],
-      "delivery": null
-    },
     "tendr.native": {
       "paths": ["scripts/ci/with-match-signing.sh", "projects/tendr/**"],
       "exclude": [
@@ -469,7 +464,6 @@
     }
   },
   "workflow_units": {
-    ".github/workflows/golink-safari-ci.yml": ["golink.safari"],
     ".github/workflows/homelab-ci.yml": ["homelab.config", "homelab.cli"],
     ".github/workflows/homelab-delivery.yml": ["homelab.config"],
     ".github/workflows/homelab-hindsight-recovery.yml": ["homelab.config"],
