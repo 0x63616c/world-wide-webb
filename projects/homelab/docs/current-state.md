@@ -51,7 +51,7 @@ assignment. `hosts/<name>.nix` holds each host's settings.
   `vov-macos`, as the non-administrator `_hostrunner` ([host runners](host-runners.md)).
 - One release runner for `Virtual-Outfit-Vault/vov`'s scheduled TestFlight builds, label
   `vov-macos-release`, as `_vovrelease`, which only main reaches ([release runner](release-runner.md)).
-- The non-administrator `coding` account (UID 502) with its tools and Xcode 27.2
+- The non-administrator `coding` account (UID 502) with its tools and Xcode 27.3
   ([coding](coding.md), [Rex](rex.md)).
 
 ## Updates
