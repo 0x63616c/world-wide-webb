@@ -41,7 +41,7 @@ check does not prove authentication or a model request has succeeded.
 ## Xcode
 
 `modules/coding.nix` records the host's Xcode version in one `xcodeVersion`
-binding (currently 27.2.0, at `/Applications/Xcode-27.2.0.app`). Downloading
+binding (currently 27.3.0, at `/Applications/Xcode-27.3.0.app`). Downloading
 Xcode needs the owner's interactive Apple ID and 2FA, so activation never
 downloads it. When the bundle exists, activation selects it, accepts the license
 and runs first launch, each only when needed. A missing bundle or iOS Simulator
