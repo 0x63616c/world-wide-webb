@@ -1,8 +1,8 @@
 //! Cloudflare Access application JWT verifier. Its caller fetches keys only from configured team origin.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use rsa::{BigUint, Pkcs1v15Sign, RsaPublicKey, traits::PublicKeyParts};
+use rsa::{BoxedUint, Pkcs1v15Sign, PublicKey, traits::PublicKeyParts};
 use serde::Deserialize;
-use sha2_10::{Digest, Sha256};
+use sha2::{Digest, Sha256};
 #[derive(Deserialize)]
 struct Header {
     alg: String,
@@ -99,9 +99,12 @@ pub fn verify(
     if !(256..=512).contains(&n.len()) || e.is_empty() || e.len() > 4 || n[0] == 0 || e[0] == 0 {
         return Err(InvalidAccess);
     }
-    let public = RsaPublicKey::new(BigUint::from_bytes_be(&n), BigUint::from_bytes_be(&e))
-        .map_err(|_| InvalidAccess)?;
-    if public.n().bits() < 2048 {
+    let public = PublicKey::new(
+        BoxedUint::from_be_slice_vartime(&n),
+        BoxedUint::from_be_slice_vartime(&e),
+    )
+    .map_err(|_| InvalidAccess)?;
+    if public.n().bit_width() < 2048 {
         return Err(InvalidAccess);
     }
     let signature = URL_SAFE_NO_PAD

@@ -14,7 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded = "=0.7.1"
 percent-encoding = "=2.3.2"
-sha2.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
 worker = { version = "=0.8.7", features = ["d1", "queue"] }
 askama = { version = "=0.16.1", default-features = false, features = [
   "derive",
@@ -56,10 +56,7 @@ aes-gcm = { version = "=0.11.0", default-features = false, features = [
   "zeroize"
 ] }
 hmac = "=0.13.0"
-rsa = { version = "=0.10.0", default-features = false, features = ["sha2"] }
-sha2_10 = { package = "sha2", version = "=0.10.9", default-features = false, features = [
-  "oid"
-] }
+rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }
 image = { version = "=0.25.10", default-features = false, features = [
   "jpeg",
   "png"
