@@ -1,9 +1,9 @@
 //! Verification against a bounded, server-fetched Apple JWKS. Network/cache policy is owned by
 //! the runtime; callers must never supply client-controlled keys or trust unverified claims.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use rsa::{BigUint, Pkcs1v15Sign, RsaPublicKey, traits::PublicKeyParts};
+use rsa::{BoxedUint, Pkcs1v15Sign, PublicKey, traits::PublicKeyParts};
 use serde::Deserialize;
-use sha2_10::{Digest, Sha256};
+use sha2::{Digest, Sha256};
 
 pub const JWKS_URL: &str = "https://appleid.apple.com/auth/keys";
 const MAX_TOKEN: usize = 16 * 1024;
@@ -47,7 +47,7 @@ struct Jwk {
     e: String,
 }
 
-pub struct AppleKeys(Vec<(String, RsaPublicKey)>);
+pub struct AppleKeys(Vec<(String, PublicKey)>);
 impl AppleKeys {
     /// Only call with the response body obtained from the fixed Apple HTTPS endpoint.
     pub fn from_apple_response(bytes: &[u8]) -> Result<Self, IdentityError> {
@@ -83,9 +83,12 @@ impl AppleKeys {
             {
                 return Err(IdentityError::InvalidKey);
             }
-            let key = RsaPublicKey::new(BigUint::from_bytes_be(&n), BigUint::from_bytes_be(&e))
-                .map_err(|_| IdentityError::InvalidKey)?;
-            if key.n().bits() < 2048 {
+            let key = PublicKey::new(
+                BoxedUint::from_be_slice_vartime(&n),
+                BoxedUint::from_be_slice_vartime(&e),
+            )
+            .map_err(|_| IdentityError::InvalidKey)?;
+            if key.n().bit_width() < 2048 {
                 return Err(IdentityError::InvalidKey);
             }
             keys.push((jwk.kid, key));
