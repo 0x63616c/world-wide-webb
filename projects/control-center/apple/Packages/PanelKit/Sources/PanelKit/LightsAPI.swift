@@ -16,8 +16,21 @@ public struct SavedLampColor: Decodable, Sendable, Equatable {
     public let hex: String
 }
 
+public struct PanelLamp: Decodable, Sendable, Equatable {
+    public struct Tone: Decodable, Sendable, Equatable {
+        public let kelvin: Double?
+        public let xy: [Double]?
+    }
+    public let id: String
+    public let on: Bool
+    public let available: Bool?
+    public let brightness: Int
+    public let color: Tone?
+}
+
 public struct ControlsLampState: Decodable, Sendable, Equatable {
     public let on: Bool
+    public let perLamp: [PanelLamp]?
     public let count: Int
     public let brightness: Int
     public let sub: String
@@ -96,6 +109,27 @@ public struct LightsAPI: Sendable {
             let on: Bool
         }
         return try await client.post("controls", input: Input(key: key, on: on), as: ControlsState.self)
+    }
+
+    public func setLamp(_ key: String, on: Bool) async throws -> ControlsState {
+        struct Input: Encodable, Sendable {
+            let action = "toggle"
+            let key: String
+            let on: Bool
+        }
+        return try await client.post("controls", input: Input(key: key, on: on), as: ControlsState.self)
+    }
+
+    public func adjust(_ key: String, pct: Int?, kelvin: Int?, hex: String?) async throws -> ControlsState {
+        struct Input: Encodable, Sendable {
+            let action = "adjust"
+            let key: String
+            let pct: Int?
+            let kelvin: Int?
+            let hex: String?
+        }
+        return try await client.post(
+            "controls", input: Input(key: key, pct: pct, kelvin: kelvin, hex: hex), as: ControlsState.self)
     }
 
     public func setScene(_ scene: LampScene) async throws -> ControlsState {

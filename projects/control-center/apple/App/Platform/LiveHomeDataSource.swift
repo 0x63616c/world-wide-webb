@@ -223,7 +223,7 @@ import UIKit
                 return
             }
             fanProvider.setMode(mode)
-        case .toggle, .brightness, .kelvin, .scene, .color, .party:
+        case .toggle, .setAllLights, .lamp, .adjust, .brightness, .kelvin, .scene, .color, .party:
             guard requireLive(.lights) else { return }
             if !lightsProvider.send(command) { rejectCommand("This lighting action is unavailable.") }
         case .mode, .target, .low, .high, .shiftRange:

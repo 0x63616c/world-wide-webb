@@ -145,6 +145,16 @@ extension HomeDataSource {
             }
             if !lamps.anyOn { lamps.party = .off }
             markPending(key.rawValue)
+        case .setAllLights(let on):
+            lamps.on = Array(repeating: on, count: 8)
+            lamps.ceiling = on
+            lamps.cabinet = on
+        case .lamp(let id, let on):
+            if let i = LampState.ids.firstIndex(of: id) { lamps.on[i] = on }
+        case .adjust(let group, let pct, let kelvin, _):
+            if let pct { lamps.brightness = pct }
+            if let kelvin { lamps.kelvin = kelvin }
+            for i in LampState.members(group) { lamps.on[i] = pct != 0 }
         case .brightness(let value):
             guard lamps.anyOn else { return }
             lamps.brightness = min(100, max(0, value))

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PanelKit
 
 // Presentation models default to fixtures for the prototype; live hosts inject values.
 // No device discovery, credentials, or networking belongs in these models.
@@ -81,6 +82,10 @@ enum PartySpeed: String, CaseIterable {
 }
 struct LampState: Equatable {
     // Same membership as Controls. Kitchen Lamp deliberately belongs to Living Room.
+    var readings: [String: PanelLamp] = [:]
+    static let ids = [
+        "bed-left", "bed-right", "mirror", "living-globe", "living-corner", "living-floor", "desk", "kitchen-lamp",
+    ]
     static let names = [
         "Bed Left", "Bed Right", "Mirror", "Globe", "Corner Lamp", "Floor Lamp", "Desk", "Kitchen Lamp",
     ]
@@ -314,6 +319,9 @@ enum HomeCommand {
     case fan(Bool)
     case fanMode(String)
     case toggle(Accessory)
+    case setAllLights(Bool)
+    case lamp(String, Bool)
+    case adjust(Accessory, pct: Int? = nil, kelvin: Int? = nil, hex: String? = nil)
     case brightness(Int)
     case kelvin(Int)
     case scene(String)

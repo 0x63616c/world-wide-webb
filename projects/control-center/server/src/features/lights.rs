@@ -283,7 +283,7 @@ pub async fn get(State(s): State<AppState>) -> Result<Json<Value>> {
             let pct = (state.brightness.unwrap_or(0.0) / 255.0 * 100.0)
                 .round()
                 .clamp(0.0, 100.0);
-            let mut v = json!({"id":e.id,"name":e.name,"on":active,"brightness":pct});
+            let mut v = json!({"id":e.id,"available":r.is_some_and(|r| reachable(r)),"name":e.name,"on":active,"brightness":pct});
             if let Some(c) = &state.color {
                 v["color"] = c.clone();
             }
@@ -368,19 +368,42 @@ fn selected(e: &Entry, key: &str) -> bool {
         "ceiling" => e.id == "overhead",
         "cabinet" => e.id == "under-cabinet",
         "all" => true,
-        _ => false,
+        _ => e.lamp && e.id == key,
     }
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
-    Toggle { key: String, on: bool },
-    Scene { scene: String },
-    Color { slot: String, hex: Option<String> },
-    WhiteKelvin { kelvin: i64 },
-    Brightness { pct: i64 },
-    Mode { mode: String, speed: Option<String> },
-    Fan { mode: String },
+    Toggle {
+        key: String,
+        on: bool,
+    },
+    Adjust {
+        key: String,
+        pct: Option<i64>,
+        kelvin: Option<i64>,
+        hex: Option<String>,
+    },
+    Scene {
+        scene: String,
+    },
+    Color {
+        slot: String,
+        hex: Option<String>,
+    },
+    WhiteKelvin {
+        kelvin: i64,
+    },
+    Brightness {
+        pct: i64,
+    },
+    Mode {
+        mode: String,
+        speed: Option<String>,
+    },
+    Fan {
+        mode: String,
+    },
 }
 async fn set_preference(
     tx: &mut sqlx::SqliteConnection,
@@ -427,22 +450,43 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
         .any(|r| effective(r).is_ok_and(|l| l.on));
     match c {
         Command::Toggle { ref key, on: value } => {
-            if ![
-                "lamps",
-                "lights",
-                "bedroomLamps",
-                "otherLamps",
-                "ceiling",
-                "cabinet",
-                "all",
-            ]
-            .contains(&key.as_str())
-            {
+            if !LIGHTS.iter().any(|entry| selected(entry, key)) {
                 return Err(ApiError::bad("Unknown light group"));
             }
             group = key;
             on = Some(value);
             clear = !value && ["lamps", "all"].contains(&key.as_str());
+        }
+        Command::Adjust {
+            ref key,
+            pct,
+            kelvin,
+            ref hex,
+        } => {
+            if !matches!(key.as_str(), "bedroomLamps" | "otherLamps" | "lamps")
+                || pct.is_some_and(|v| !(0..=100).contains(&v))
+                || kelvin.is_some_and(|v| !(2000..=6500).contains(&v))
+                || (kelvin.is_some() && hex.is_some())
+                || (pct.is_none() && kelvin.is_none() && hex.is_none())
+            {
+                return Err(ApiError::bad("Invalid lamp adjustment"));
+            }
+            group = key;
+            // A room edit preserves individually switched-off lamps. A preset
+            // (level and tone together) explicitly activates the whole group.
+            only_on = (pct.is_none() || (kelvin.is_none() && hex.is_none()))
+                && LIGHTS.iter().filter(|e| selected(e, group)).any(|e| {
+                    map.get(e.entity)
+                        .is_some_and(|r| reachable(r) && effective(r).is_ok_and(|l| l.on))
+                });
+            on = Some(pct != Some(0));
+            brightness = pct.filter(|p| *p > 0).map(|p| (p as f64 * 2.55).round());
+            if let Some(value) = kelvin {
+                color = Some(vec![json!({"kelvin":value}); 8]);
+            } else if let Some(value) = hex {
+                color = Some(vec![json!({"xy":xy(self::hex(value)?)}); 8]);
+            }
+            clear = color.is_some();
         }
         Command::Scene { ref scene } => {
             color = Some(match scene.as_str() {
@@ -547,6 +591,9 @@ pub async fn command(State(s): State<AppState>, Json(c): Json<Command>) -> Resul
             }
             if let Some(on) = on {
                 v.on = on;
+            }
+            if v.on && e.lamp && v.brightness == Some(0.0) {
+                v.brightness = None;
             }
             if let Some(b) = brightness {
                 v.brightness = Some(b);
