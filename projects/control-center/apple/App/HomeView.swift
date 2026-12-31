@@ -59,6 +59,7 @@ struct HomeView: View {
     @AppStorage("panel.clockFace") private var clockFace = PanelClockFace.green
     /// Horizontal offset of the current face. A swipe commits the new face as soon as the
     /// finger lifts and springs the offset back to zero, so the next swipe can start at once.
+    @State private var fullClock = false
     @State private var faceOffset: CGFloat = 0
     /// True from the first horizontal drag until the last settle finishes; freezes the faces.
     @State private var faceMoving = false
@@ -228,24 +229,17 @@ struct HomeView: View {
                 ZStack {
                     Color.black.ignoresSafeArea()
                     ZStack {
-                        clockSurface(width: size.width)
-                            .frame(width: size.width, height: size.height)
-                        if showingClock {
-                            // A tap recognizer cancels on movement; a full-screen Button
-                            // can activate after a drag that ends inside its large bounds.
+                        if fullClock {
+                            clockSurface(width: size.width)
+                                .frame(width: size.width, height: size.height)
                             Color.clear.contentShape(.rect)
-                                .onTapGesture(perform: home)
+                                .onTapGesture { fullClock = false }
                                 .gesture(faceDragGesture(width: size.width))
-                                .accessibilityAdjustableAction { direction in
-                                    if direction == .increment { settleFace(by: 1, width: size.width) }
-                                    if direction == .decrement { settleFace(by: -1, width: size.width) }
-                                }
-                                .accessibilityElement()
-                                .accessibilityLabel("Open apps")
-                                .accessibilityValue(clockFace.rawValue.capitalized)
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { home() }
-                                .accessibilityIdentifier("launcher-clock")
+                                .accessibilityLabel("Back to dashboard")
+                        } else {
+                            WallDashboard(store: store, openApps: home, openClock: { fullClock = true })
+                                .allowsHitTesting(showingClock)
+                                .accessibilityHidden(!showingClock)
                         }
                         AppLauncher(
                             apps: catalog.apps, open: open, close: clock, isPresented: !showingClock && selected == nil,

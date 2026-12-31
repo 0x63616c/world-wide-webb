@@ -751,6 +751,41 @@ async fn lights_color_and_scene_only_affect_currently_on_lamps() {
     assert_eq!(body["otherLamps"]["on"], false);
     assert_eq!(body["lamps"]["count"], 3);
 
+    for invalid in [
+        json!({"key":"all","pct":60}),
+        json!({"key":"otherLamps","pct":-1}),
+        json!({"key":"lamps","kelvin":3000,"hex":"#ffffff"}),
+    ] {
+        let mut input = invalid;
+        input["action"] = json!("adjust");
+        assert_eq!(
+            call(&app, "POST", "/api/v1/controls", input).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action":"toggle","key":"mirror","on":false}),
+    )
+    .await;
+    assert_eq!(body["lamps"]["count"], 2);
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/v1/controls",
+        json!({"action":"adjust","key":"bedroomLamps","kelvin":3900}),
+    )
+    .await;
+    for lamp in body["lamps"]["perLamp"].as_array().unwrap() {
+        let active = matches!(lamp["id"].as_str(), Some("bed-left" | "bed-right"));
+        assert_eq!(lamp["on"], active);
+        if active {
+            assert_eq!(lamp["color"]["kelvin"], 3900);
+        }
+    }
+
     // Turning off bedroom lamps leaves zero lamps on; clicking red must turn nothing on.
     let (status, _) = call(
         &app,

@@ -89,6 +89,13 @@ import PanelKit
             // Group booleans cannot reconstruct the server's AND across individual lamps.
             let on = queue.isEmpty ? (serverState?.isOn(key) ?? localIsOn(accessory)) : localIsOn(accessory)
             operation = .toggle(key, !on)
+        case .setAllLights(let on): operation = .toggle(.all, on)
+        case .lamp(let id, let on):
+            guard LampState.ids.contains(id), lamps.readings[id]?.available == true else { return false }
+            operation = .lamp(id, on)
+        case .adjust(let target, let pct, let kelvin, let hex):
+            guard [.bedroom, .livingRoom, .lamps].contains(target) else { return false }
+            operation = .adjust(Self.key(for: target), pct, kelvin, hex)
         case .brightness(let pct):
             guard lamps.anyOn else { return false }
             operation = .brightness(min(100, max(0, pct)))
@@ -156,9 +163,14 @@ import PanelKit
 
     private func accept(_ state: ControlsState) {
         serverState = state
-        // These are group projections, NOT eight independently observed lamp states.
+        // Older snapshots may only expose group state.
         for index in 0..<3 { confirmedLamps.on[index] = state.bedroomLamps.on }
         for index in 3..<8 { confirmedLamps.on[index] = state.otherLamps.on }
+        confirmedLamps.readings = Dictionary(
+            (state.lamps.perLamp ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, id) in LampState.ids.enumerated() {
+            if let lamp = confirmedLamps.readings[id] { confirmedLamps.on[index] = lamp.on }
+        }
         confirmedLamps.ceiling = state.ceiling.on
         confirmedLamps.cabinet = state.cabinet.on
         confirmedLamps.brightness = state.lamps.brightness
@@ -202,6 +214,10 @@ import PanelKit
 
     private static func applyOptimistically(_ operation: Operation, to lamps: inout LampState, fanOn: inout Bool?) {
         switch operation {
+        case .lamp(let id, let on):
+            if let index = LampState.ids.firstIndex(of: id) { lamps.on[index] = on }
+        case .adjust:
+            break  // Scoped brightness and tone come from the acknowledged per-lamp snapshot.
         case .toggle(let key, let on):
             switch key {
             case .lamps: lamps.on = Array(repeating: on, count: 8)
@@ -277,6 +293,8 @@ import PanelKit
     }
 
     private enum Operation {
+        case lamp(String, Bool)
+        case adjust(ControlKey, Int?, Int?, String?)
         case toggle(ControlKey, Bool)
         case brightness(Int)
         case kelvin(Int)
@@ -291,6 +309,9 @@ import PanelKit
 
         func perform(_ api: LightsAPI) async throws -> ControlsState {
             switch self {
+            case .lamp(let id, let on): return try await api.setLamp(id, on: on)
+            case .adjust(let key, let pct, let kelvin, let hex):
+                return try await api.adjust(key.rawValue, pct: pct, kelvin: kelvin, hex: hex)
             case .toggle(let key, let on): return try await api.toggle(key, on: on)
             case .brightness(let pct): return try await api.setBrightness(pct: pct)
             case .kelvin(let kelvin): return try await api.setWhiteKelvin(kelvin)

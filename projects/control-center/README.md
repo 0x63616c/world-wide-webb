@@ -1,7 +1,11 @@
 # World Wide Webb
 
 Native SwiftUI home control for iPad and iPhone/Duo, with a Rust backend, SQLite and OpenTofu.
-The shared clock-first interface retains the iPad app's components and slide-up launcher.
+The dashboard opens with the 24-hour Stack clock. Tap the clock for time format and full-screen
+faces, or swipe up on it to open the retained launcher. Tap the month for the same launcher.
+The master speaker slider preserves the balance of Desk, Bathroom, Bedroom and Kitchen.
+TV stays separate. Room lighting edits preserve individually switched-off lamps unless
+the whole room is off. Read, Relax, Movie and Night activate all eight lamps.
 
 Start with [CODEBASE_OVERVIEW.md](CODEBASE_OVERVIEW.md) for source locations and
 [the root agent instructions](../../CLAUDE.md) for workflow rules. Migration status is recorded in
