@@ -25,12 +25,12 @@ struct WallAudio: View {
         GeometryReader { geo in
             let h = geo.size.height
             VStack(spacing: 14) {
-                player.padding(12).wallTile(h * 0.152)
+                player.padding(14).wallTile(h * 0.152)
                 VStack(spacing: 0) {
                     ForEach(WallSpeaker.music, id: \.self) { row($0) }
                 }.padding(.horizontal, 14).padding(.vertical, 5).wallTile()
                 row(.tv).padding(.horizontal, 14).wallTile(h * 0.13)
-                car.padding(15).wallTile(h * 0.22)
+                car.padding(14).wallTile(h * 0.22)
             }
         }
     }
@@ -107,7 +107,7 @@ struct WallAudio: View {
                         ).rotationEffect(.degrees(-90))
                     )
                     .overlay(Text("\(data.pct)%").font(.system(size: 32)).padding(10))
-                    .frame(maxWidth: 114)
+                    .frame(maxWidth: 114).padding(4.5)
                 Divider()
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tesla").font(.system(size: 21))

@@ -23,7 +23,7 @@ struct WallGlance: View {
                         }
                     } else {
                         VStack(spacing: 14) {
-                            dates(date, compact: false).padding(7).wallTile(h * 0.152)
+                            dates(date, compact: false).padding(10).wallTile(h * 0.152)
                             clock(date, compact: false).frame(height: min(304, h * 0.47))
                         }
                     }
@@ -47,7 +47,7 @@ struct WallGlance: View {
         Button {
             twelve.toggle()
         } label: {
-            StackTime(date: date, twelve: twelve)
+            StackTime(date: date, twelve: twelve, compact: compact)
                 .foregroundStyle(paper)
                 .background(Color.primary, in: .rect(cornerRadius: compact ? 18 : 32))
         }
@@ -126,7 +126,7 @@ struct WallGlance: View {
                             Text("H \(w.high)°")
                             Text("L \(w.low)°")
                         }.foregroundStyle(.secondary)
-                    }.padding(.horizontal, 5)
+                    }.padding(.horizontal, 4).padding(.top, 2)
                     trend(w.hours.map(\.temperature))
                     HStack(spacing: 8) {
                         solar(w.sunrise, "sunrise")
@@ -134,7 +134,7 @@ struct WallGlance: View {
                         solar(w.sunset, "sunset")
                     }.font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 40).background(
                         .primary.opacity(0.13), in: .rect(cornerRadius: 15))
-                }.padding(9)
+                }.padding(10)
             }
         } else {
             Text("Weather unavailable")
@@ -234,6 +234,7 @@ struct WallGlance: View {
 struct StackTime: View {
     let date: Date
     var twelve = false
+    var compact = false
     static func digits(_ date: Date, twelve: Bool = false) -> [Int] {
         let calendar = PanelTimeZone.calendar
         let hour = calendar.component(.hour, from: date)
@@ -253,7 +254,7 @@ struct StackTime: View {
                 let w: CGFloat = a == 1 ? 79 : 105
                 let span: CGFloat = (a == 1 || b == 1 ? 293 : 337) * 0.93
                 var pair = context
-                pair.translateBy(x: -span / 2 - 6, y: row == 0 ? -181 : 14)
+                pair.translateBy(x: -span / 2 + 1, y: row == 0 ? -181 : 14)
                 pair.scaleBy(x: span / (w + 33 + (b == 1 ? 79 : 105)), y: 1.02)
                 for d in [a, b] {
                     pair.stroke(
@@ -263,11 +264,13 @@ struct StackTime: View {
                 }
             }
         }
+        .padding(.bottom, compact && twelve ? 14 : 0)
         .overlay(alignment: .bottomTrailing) {
             if twelve {
                 Text(PanelTimeZone.calendar.component(.hour, from: date) < 12 ? "AM" : "PM").font(
                     .system(size: 10, weight: .bold)
-                ).padding(5)
+                ).padding(.trailing, compact ? 0 : 12).padding(.bottom, compact ? 4 : 7).frame(
+                    maxWidth: compact ? .infinity : nil)
             }
         }
         .accessibilityLabel(Text(date, style: .time))

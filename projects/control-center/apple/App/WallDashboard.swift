@@ -10,11 +10,11 @@ struct WallDashboard: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = geo.size.width >= 840 && geo.size.width > geo.size.height && geo.size.height >= 570
-            let count = wide ? 3 : (geo.size.width >= 650 ? 2 : 1)
+            let wide = geo.size.width >= 860 && geo.size.width > geo.size.height && geo.size.height >= 590
+            let count = wide ? 3 : (geo.size.width >= 670 ? 2 : 1)
             let scale = min(
-                wide ? geo.size.height / 615 : count == 1 ? 1.12 : 1.45, (geo.size.width + 14) / CGFloat(318 * count))
-            let height = wide ? geo.size.height / scale : 646
+                wide ? geo.size.height / 643 : count == 1 ? 1.12 : 1.45, geo.size.width / CGFloat(318 * count + 14))
+            let height = wide ? geo.size.height / scale - 28 : 646
             Group {
                 if wide {
                     HStack(spacing: 14) { columns(height) }
@@ -34,13 +34,14 @@ struct WallDashboard: View {
                     }
                 }
             }
+            .padding(.vertical, 14)
             .font(.system(size: 20, weight: .medium))
             .lineLimit(1).minimumScaleFactor(0.6)
             .scaleEffect(scale, anchor: .top)
             .frame(width: geo.size.width, height: wide ? geo.size.height : nil, alignment: .top)
-            .modifier(WallScroll(enabled: !wide, height: (count == 2 ? 1306 : 1652) * scale))
+            .modifier(WallScroll(enabled: !wide, height: (count == 2 ? 1334 : 1680) * scale))
         }
-        .padding(insets).padding(10)
+        .padding(insets)
         .allowsHitTesting(panel == nil)
         .accessibilityHidden(panel != nil)
         .overlay {

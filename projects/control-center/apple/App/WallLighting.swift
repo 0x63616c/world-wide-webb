@@ -19,7 +19,7 @@ struct WallLighting: View {
         GeometryReader { geo in
             let h = geo.size.height
             VStack(spacing: 14) {
-                quick.padding(9).wallTile(h * 0.33)
+                quick.padding(10).wallTile(h * 0.33)
                 moods.padding(6).wallTile(h * 0.10).disabled(!ready)
                 if ready {
                     VStack(spacing: 6) {
@@ -44,7 +44,7 @@ struct WallLighting: View {
                             .padding(.horizontal, 12).frame(height: 52).background(
                                 .primary.opacity(0.14), in: .rect(cornerRadius: 17))
                         }
-                    }.padding(9).wallTile()
+                    }.padding(10).wallTile()
                 } else {
                     Text(live ? "Room controls unavailable" : "Lights unavailable").wallTile()
                 }
@@ -161,7 +161,7 @@ struct WallLighting: View {
                     Text(state.tone)
                 }
             }.font(.system(size: 46)).padding(.bottom, 18)
-        }.padding(.leading, 4).frame(width: 132, alignment: .leading)
+        }.padding(.leading, 4).padding(.top, 2).padding(.trailing, 10).frame(width: 138, alignment: .leading)
     }
     private var power: some View {
         Button {
@@ -174,7 +174,8 @@ struct WallLighting: View {
                 ).tracking(-0.8).padding(.leading, 14)
                 Spacer()
                 WallEyes(open: lit).frame(width: 110, height: 52)
-            }.padding(12).foregroundStyle(paper).background(Color.primary, in: Capsule())
+            }.padding(.horizontal, 12).frame(maxHeight: .infinity).foregroundStyle(paper).background(
+                Color.primary, in: Capsule())
         }
         .modifier(LightPulse(trigger: pulse))
     }

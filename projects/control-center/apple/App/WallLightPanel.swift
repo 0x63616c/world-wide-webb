@@ -79,7 +79,7 @@ struct WallLightPanel: View {
     private var hex: String { LampColor.hex(hue: hue / 360, saturation: saturation / 100) }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             HStack {
                 Text("Lights").font(.system(size: 26, weight: .semibold))
                 Spacer()
@@ -90,7 +90,7 @@ struct WallLightPanel: View {
             }
             HStack(spacing: 0) {
                 ForEach([Accessory.bedroom, .livingRoom]) { target in
-                    segment(target == .bedroom ? "Bedroom" : "Living room", room == target, group: "room") {
+                    segment(target.name, room == target, group: "room") {
                         room = target
                     }
                 }
@@ -118,8 +118,8 @@ struct WallLightPanel: View {
             }
         }.font(.system(size: 18, weight: .medium))
             .lineLimit(1).minimumScaleFactor(0.74)
-            .padding(18)
-            .frame(maxWidth: 440)
+            .padding(20)
+            .frame(maxWidth: 464)
             .background(.primary.opacity(0.065), in: .rect(cornerRadius: 32)).background(
                 paper, in: .rect(cornerRadius: 32)
             )
@@ -149,11 +149,11 @@ struct WallLightPanel: View {
     }
     private var roomControls: some View {
         let on = store.lamps.isOn(room)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 18) {
             Button {
                 store.send(.toggle(room))
             } label: {
-                HStack(spacing: 9) {
+                HStack(spacing: 12) {
                     Image(systemName: "power").font(.system(size: 21, weight: .semibold))
                         .foregroundStyle(on ? paper : Color.primary)
                         .frame(width: 46, height: 46).background(.primary.opacity(on ? 1 : 0.09), in: Circle())
@@ -211,7 +211,7 @@ struct WallLightPanel: View {
     }
     private var whites: some View {
         VStack(spacing: 16) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 2), spacing: 9) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
                 ForEach([("Candle", 2200), ("Warm", 2700), ("Neutral", 4000), ("Daylight", 6500)], id: \.1) {
                     title, k in
                     let selected = state.kelvin == k
@@ -242,7 +242,7 @@ struct WallLightPanel: View {
         }
     }
     private var colors: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
             ForEach(WallRoom.colors, id: \.0) { name, color in
                 let selected = state.tone == name
                 Button {
