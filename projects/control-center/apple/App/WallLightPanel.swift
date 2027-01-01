@@ -190,6 +190,7 @@ struct WallLightPanel: View {
     }
     private func grid(_ columns: Int) -> some View {
         VStack(spacing: 14) {
+            WallScenes(store: store)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
                 ForEach(LampState.ids.indices, id: \.self) { i in
                     let id = LampState.ids[i]

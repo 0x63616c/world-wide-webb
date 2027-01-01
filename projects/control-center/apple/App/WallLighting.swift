@@ -5,8 +5,6 @@ struct WallLighting: View {
     let store: any HomeDataSource
     @Binding var panel: WallPanel?
     @State private var memory: LightMemory?
-    @GestureState private var audition: Int?
-    @Namespace private var sceneHighlight
     @State private var pulse = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
     private var paper: Color { Color(uiColor: .systemBackground) }
@@ -15,17 +13,16 @@ struct WallLighting: View {
     private var state: WallRoom { WallRoom(lamps: lamps, room: .lamps) }
     private var ready: Bool { live && lamps.readings.values.contains { $0.available == true } }
     private var lit: Bool { lamps.anyOn || lamps.ceiling || lamps.cabinet }
-    private var selection: Int? { audition ?? Self.scenes.indices.first(where: matches) }
 
     var body: some View {
         GeometryReader { geo in
             let h = geo.size.height
             VStack(spacing: 14) {
                 quick.padding(10).wallTile(h * 0.33)
-                moods.padding(6).wallTile(h * 0.10).disabled(!ready)
+                WallClimate(store: store).wallTile(h * 0.10)
                 if ready {
                     VStack(spacing: 6) {
-                        if !lit, let memory, memory.canResume(lamps), audition == nil {
+                        if !lit, let memory, memory.canResume(lamps) {
                             Button {
                                 for command in memory.commands { store.send(command) }
                                 self.memory = nil
@@ -38,12 +35,9 @@ struct WallLighting: View {
                                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
                         } else {
-                            TemperatureDial(
-                                state: state, previewScene: audition.map { Self.scenes[$0].0 },
-                                sceneKelvin: audition.flatMap { Self.scenes[$0].2 }
-                            ) {
+                            TemperatureDial(state: state) {
                                 store.send(.adjust(.lamps, kelvin: $0))
-                            }.disabled(!state.available || audition != nil)
+                            }.disabled(!state.available)
                         }
                         Button {
                             panel = .lamps
@@ -63,8 +57,9 @@ struct WallLighting: View {
                 }
                 power.frame(height: h * 0.125).disabled(!live)
             }
+        }.onChange(of: lit) { _, on in
+            if on { memory = nil }
         }
-
     }
 
     private var quick: some View {
@@ -82,7 +77,7 @@ struct WallLighting: View {
             }.frame(width: 144)
             WallLevel(
                 label: "Lamp brightness",
-                value: audition.map { Self.scenes[$0].1 } ?? (live ? (ready ? state.level : lamps.brightness) : nil),
+                value: live ? (ready ? state.level : lamps.brightness) : nil,
                 symbol: "sun.max"
             ) { value in
                 if ready { store.send(.adjust(.lamps, pct: value)) } else { store.send(.brightness(value)) }
@@ -133,32 +128,57 @@ struct WallLighting: View {
         default: Image(systemName: icon).font(.system(size: 30))
         }
     }
+    private var power: some View {
+        Button {
+            pulse += 1
+            memory = lit ? LightMemory(lamps, scene: WallScenes.activeName(in: lamps)) : nil
+            store.send(.setAllLights(!lit))
+        } label: {
+            HStack {
+                Text(!live ? "Unavailable" : lit ? "All lights off" : "All lights on").font(
+                    .system(size: 24, weight: .medium)
+                ).tracking(-0.8).padding(.leading, 14)
+                Spacer()
+                WallEyes(open: lit).frame(width: 110, height: 52)
+            }.padding(.horizontal, 12).frame(maxHeight: .infinity).foregroundStyle(paper).background(
+                Color.primary, in: Capsule())
+        }
+        .modifier(LightPulse(trigger: pulse))
+    }
+}
+
+struct WallScenes: View {
+    let store: any HomeDataSource
+    @GestureState private var audition: Int?
+    @Namespace private var sceneHighlight
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    private var paper: Color { Color(uiColor: .systemBackground) }
     private static let scenes: [(String, Int, Int?)] = [
         ("Read", 85, 3900), ("Relax", 65, 2700), ("Movie", 28, nil), ("Night", 10, 2200),
     ]
-    private func matches(_ i: Int) -> Bool {
-        let scene = Self.scenes[i]
-        return lamps.on.allSatisfy { $0 } && lamps.readings.count == LampState.ids.count
-            && lamps.readings.values.allSatisfy {
+    static func activeName(in lamps: LampState) -> String? {
+        guard lamps.on.allSatisfy({ $0 }), lamps.readings.count == LampState.ids.count else { return nil }
+        return scenes.first { scene in
+            lamps.readings.values.allSatisfy {
                 $0.on && $0.brightness == scene.1
                     && (scene.2 == nil
                         ? WallRoom.matches($0, hex: "#856bef") : $0.color?.kelvin == scene.2.map(Double.init))
             }
+        }?.0
     }
     private func apply(_ i: Int) {
         let scene = Self.scenes[i]
-        pulse += 1
-        memory = nil
         store.send(.adjust(.lamps, pct: scene.1, kelvin: scene.2, hex: scene.2 == nil ? "#856bef" : nil))
     }
-    private var moods: some View {
+    var body: some View {
+        let selection = audition.map { Self.scenes[$0].0 } ?? Self.activeName(in: store.lamps)
         GeometryReader { geo in
             HStack(spacing: 0) {
                 ForEach(Self.scenes.indices, id: \.self) { i in
                     Text(Self.scenes[i].0).font(.system(size: 18)).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(selection == i ? paper : Color.primary)
+                        .foregroundStyle(selection == Self.scenes[i].0 ? paper : Color.primary)
                         .background {
-                            if selection == i {
+                            if selection == Self.scenes[i].0 {
                                 RoundedRectangle(cornerRadius: 18).fill(Color.primary).matchedGeometryEffect(
                                     id: "scene", in: sceneHighlight)
                             }
@@ -184,28 +204,22 @@ struct WallLighting: View {
                     }
                 )
                 .onChange(of: audition != nil) { _, active in if !active { sceneStart = nil } }
-        }.opacity(ready ? 1 : 0.4)
+        }.frame(height: 46)
+            .padding(4).background(.primary.opacity(0.09), in: .rect(cornerRadius: 19))
+            .overlay(alignment: .top) {
+                if let audition {
+                    let scene = Self.scenes[audition]
+                    let tone = scene.2.map { "\($0) K" } ?? "Violet"
+                    Text("\(scene.0) · \(scene.1)% · \(tone)")
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .foregroundStyle(paper).background(Color.primary, in: Capsule())
+                        .offset(y: -52).allowsHitTesting(false)
+                }
+            }
     }
     @State private var sceneStart: Date?
     private static func sceneIndex(_ x: CGFloat, _ width: CGFloat) -> Int {
         max(0, min(scenes.count - 1, Int(x * CGFloat(scenes.count) / max(1, width))))
-    }
-    private var power: some View {
-        Button {
-            pulse += 1
-            memory = lit ? LightMemory(lamps, scene: selection.map { Self.scenes[$0].0 }) : nil
-            store.send(.setAllLights(!lit))
-        } label: {
-            HStack {
-                Text(!live ? "Unavailable" : lit ? "All lights off" : "All lights on").font(
-                    .system(size: 24, weight: .medium)
-                ).tracking(-0.8).padding(.leading, 14)
-                Spacer()
-                WallEyes(open: lit).frame(width: 110, height: 52)
-            }.padding(.horizontal, 12).frame(maxHeight: .infinity).foregroundStyle(paper).background(
-                Color.primary, in: Capsule())
-        }
-        .modifier(LightPulse(trigger: pulse))
     }
 }
 
@@ -320,21 +334,19 @@ struct LightMemory {
 
 private struct TemperatureDial: View {
     let state: WallRoom
-    let previewScene: String?
-    let sceneKelvin: Int?
     let commit: (Int) -> Void
     @State private var draft: Int?
-    private var current: Int? { previewScene == nil ? draft ?? state.kelvin : sceneKelvin }
+    private var current: Int? { draft ?? state.kelvin }
     private var status: String {
-        guard let k = current else { return previewScene ?? state.tone }
+        guard let k = current else { return state.tone }
         return k < 2400 ? "Candle" : k < 3400 ? "Warm" : k < 4700 ? "Neutral" : "Cool"
     }
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(previewScene == nil ? "Lighting" : "Preview").font(.system(size: 23, weight: .medium))
-                    Text(previewScene ?? state.summary).font(.system(size: 17)).foregroundStyle(.secondary)
+                    Text("Lighting").font(.system(size: 23, weight: .medium))
+                    Text(state.summary).font(.system(size: 17)).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         if let current {
                             Text(String(current)).tracking(-2)

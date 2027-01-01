@@ -56,6 +56,21 @@ struct ClimateState: Equatable {
     var fanModes: [String] = ["auto", "on"]
     var selectedFanMode: String? = nil
     var fanLabel: String { reportedFanLabel ?? (mode == .off ? "Off" : fanOn ? "On" : "Auto") }
+    func temperatureStep(_ delta: Int) -> HomeCommand? {
+        guard delta == -1 || delta == 1 else { return nil }
+        let limits = ClimateAPI.temperatureRange
+        let canStep = (limits.lowerBound - delta)...(limits.upperBound - delta)
+        switch mode {
+        case .off:
+            return nil
+        case .cool, .heat:
+            guard canStep.contains(target) else { return nil }
+            return .target(target + delta)
+        case .heatCool:
+            guard canStep.contains(low), canStep.contains(high) else { return nil }
+            return .shiftRange(delta)
+        }
+    }
     var action: String {
         if let reportedAction { return reportedAction }
         return switch mode {

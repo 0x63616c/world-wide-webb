@@ -356,14 +356,13 @@ struct TileFace: View {
             Image(systemName: symbol).font(.system(size: 62, weight: .semibold))
                 .frame(width: 92, height: 92).contentShape(Circle())
         }.buttonStyle(.plain)
-            .disabled(store.climate.mode == .off)
+            .disabled(store.climate.temperatureStep(delta) == nil)
             .accessibilityLabel(label)
             .accessibilityIdentifier(delta < 0 ? "tile-climate-down" : "tile-climate-up")
     }
     private func step(_ delta: Int) {
-        withAnimation(.smooth(duration: 0.25)) {
-            store.send(store.climate.mode == .heatCool ? .shiftRange(delta) : .target(store.climate.target + delta))
-        }
+        guard let command = store.climate.temperatureStep(delta) else { return }
+        withAnimation(.smooth(duration: 0.25)) { store.send(command) }
     }
 }
 struct AccessoryFace: View {

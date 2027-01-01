@@ -85,24 +85,7 @@ struct ClimateController: View {
                 .accessibilityLabel("More").accessibilityIdentifier("climate-more")
                 .popover(isPresented: $showingMore, arrowEdge: .bottom) {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Climate mode").font(.headline)
-                            ForEach(ClimateMode.selectable, id: \.self) { mode in
-                                choice(mode.label, selected: climate.mode == mode, id: "mode-\(mode.rawValue)") {
-                                    store.send(.mode(mode))
-                                }
-                            }
-                            Divider()
-                            Text("Fan").font(.headline)
-                            ForEach(climate.fanModes, id: \.self) { mode in
-                                choice(
-                                    mode.capitalized, selected: climate.selectedFanMode == mode,
-                                    id: "climate-fan-\(mode)"
-                                ) {
-                                    store.send(.fanMode(mode))
-                                }
-                            }
-                        }.padding(20)
+                        ClimateOptions(store: store)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(
@@ -114,18 +97,6 @@ struct ClimateController: View {
                     .presentationCompactAdaptation(.popover)
                 }
         }.font(.title3.weight(.medium))
-    }
-    private func choice(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-        } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                if selected { Image(systemName: "checkmark") }
-            }.frame(minHeight: 44).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityIdentifier(id)
-            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func rangeSelection(low: Bool) -> some View {
@@ -148,6 +119,45 @@ struct ClimateController: View {
         } else {
             store.send(.target(value))
         }
+    }
+}
+
+struct ClimateOptions: View {
+    let store: any HomeDataSource
+
+    var body: some View {
+        let climate = store.climate
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Climate mode").font(.headline)
+            ForEach(ClimateMode.selectable, id: \.self) { mode in
+                choice(mode.label, selected: climate.mode == mode, id: "mode-\(mode.rawValue)") {
+                    store.send(.mode(mode))
+                }
+            }
+            .disabled(store.status(for: .climate) != .live)
+            Divider()
+            if store.status(for: .fan) == .live, !climate.fanModes.isEmpty {
+                Text("Fan").font(.headline)
+                ForEach(climate.fanModes, id: \.self) { mode in
+                    choice(mode.capitalized, selected: climate.selectedFanMode == mode, id: "climate-fan-\(mode)") {
+                        store.send(.fanMode(mode))
+                    }
+                }
+            } else {
+                Text("Fan unavailable").foregroundStyle(.secondary)
+            }
+        }.padding(20)
+    }
+
+    private func choice(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                if selected { Image(systemName: "checkmark") }
+            }.frame(minHeight: 44).contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityIdentifier(id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
