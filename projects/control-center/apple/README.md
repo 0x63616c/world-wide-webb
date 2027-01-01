@@ -16,6 +16,16 @@ The app automatically connects to `https://homelab.tail8c014d.ts.net` over priva
 All Tailnet devices are trusted; no app login or pasted connection record is required. DEBUG fixtures stay isolated from production integrations. No runtime credentials
 are bundled. Historical design studies are reference material, not alternate app targets.
 
+## Desk Line-In
+
+On the Mac wired to Desk, run `bash projects/control-center/apple/MacMedia/install.sh` from the
+repository root. Add **Control Center Mac Media** from your user Applications folder in
+System Settings → Privacy & Security → Accessibility. The helper starts at login and connects
+to the private Control Center API over Tailscale.
+
+With Desk on Line-In, the Sonos play/pause button sends the Mac’s system media key. macOS
+chooses which media app receives it.
+
 ## Diagnostics
 
 Background diagnostics attach the installation ID, device label, build and revision to batched events.

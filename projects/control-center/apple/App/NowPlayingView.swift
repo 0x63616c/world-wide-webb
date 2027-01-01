@@ -60,11 +60,16 @@ struct NowPlayingView: View {
                                 .frame(width: contentWidth).padding(.top, compact ? 14 : 18)
                         }
                         HStack(spacing: compact ? 30 : 76) {
-                            transport("backward.end.fill", label: "Previous track", command: .previous, room: room)
+                            if !room.usesMacMedia {
+                                transport("backward.end.fill", label: "Previous track", command: .previous, room: room)
+                            }
                             transport(
-                                room.playing ? "pause.fill" : "play.fill", label: room.playing ? "Pause" : "Play",
+                                room.playPauseSymbol,
+                                label: room.usesMacMedia ? "Mac Play/Pause" : room.playing ? "Pause" : "Play",
                                 command: room.playing ? .pause : .play, room: room, large: true)
-                            transport("forward.end.fill", label: "Next track", command: .next, room: room)
+                            if !room.usesMacMedia {
+                                transport("forward.end.fill", label: "Next track", command: .next, room: room)
+                            }
                         }.padding(.top, 10)
                         VStack(spacing: 10) {
                             HStack(spacing: 22) {

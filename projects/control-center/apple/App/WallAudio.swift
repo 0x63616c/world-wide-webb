@@ -47,12 +47,15 @@ struct WallAudio: View {
                         Text("Sonos").font(.system(size: 24))
                         Image(systemName: "chevron.right").font(.system(size: 14)).foregroundStyle(.secondary)
                         Spacer()
-                        Text(
-                            desk == nil
-                                ? "Unavailable"
-                                : playing ? "\(SonosVolumeBalance.average(Array(levels.values)))%" : "Paused"
-                        )
-                        .foregroundStyle(.secondary)
+                        if desk?.usesMacMedia == true {
+                            Text("Mac Play/Pause").foregroundStyle(.secondary)
+                        } else {
+                            Text(
+                                desk == nil
+                                    ? "Unavailable"
+                                    : playing ? "\(SonosVolumeBalance.average(Array(levels.values)))%" : "Paused"
+                            ).foregroundStyle(.secondary)
+                        }
                     }
                     TimelineView(.animation(minimumInterval: 1 / 24, paused: reduce || !playing)) { time in
                         Canvas { context, size in
@@ -74,10 +77,11 @@ struct WallAudio: View {
                 if let desk { store.send(.transport(desk.id, playing ? .pause : .play)) }
             } label: {
                 Circle().overlay(
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundStyle(
+                    Image(systemName: desk?.playPauseSymbol ?? "play.fill").font(.system(size: 24)).foregroundStyle(
                         paper))
             }.frame(width: 72).disabled(desk == nil || store.pending.contains("sound"))
-                .accessibilityLabel(playing ? "Pause Sonos" : "Play Sonos")
+                .accessibilityLabel(
+                    desk?.usesMacMedia == true ? "Mac Play/Pause" : playing ? "Pause Sonos" : "Play Sonos")
         }
     }
     @ViewBuilder private var car: some View {
@@ -243,12 +247,13 @@ struct WallMixer: View {
                     if let desk { store.send(.transport(desk.id, playing ? .pause : .play)) }
                 } label: {
                     Circle().fill(.white).overlay(
-                        Image(systemName: playing ? "pause.fill" : "play.fill").font(
+                        Image(systemName: desk?.playPauseSymbol ?? "play.fill").font(
                             .system(size: geo.size.width * 0.105)
                         ).foregroundStyle(.black))
                 }.frame(width: max(44, geo.size.width * 0.33)).position(x: geo.size.width / 2, y: geo.size.height / 2)
                     .disabled(desk == nil || store.pending.contains("sound"))
-                    .accessibilityLabel(playing ? "Pause Sonos" : "Play Sonos")
+                    .accessibilityLabel(
+                        desk?.usesMacMedia == true ? "Mac Play/Pause" : playing ? "Pause Sonos" : "Play Sonos")
             }
         }.aspectRatio(1, contentMode: .fit)
     }

@@ -934,6 +934,46 @@ async fn sound_uses_fresh_topology_and_persists_calibration_without_touching_zer
         .await
         .unwrap();
     assert_eq!(count, 0);
+
+    use std::{future::Future, pin::pin, task::Poll};
+    let transport = |command| {
+        call(
+            &app,
+            "POST",
+            "/api/v1/sound",
+            json!({"action":"transport","room":"media_player.desk","command":command}),
+        )
+    };
+    live.write().unwrap()[0]["attributes"]["source"] = json!("Line-in");
+    let (_, body) = call(&app, "GET", "/api/v1/sound", Value::Null).await;
+    assert_eq!(body["rooms"][0]["usesMacMedia"], true);
+    assert_eq!(body["rooms"][1]["usesMacMedia"], false);
+    // A press with no listener fails immediately, so it cannot fire on a future connection.
+    assert_eq!(transport("pause").await.0, StatusCode::FAILED_DEPENDENCY);
+    let mut listening = pin!(call(&app, "POST", "/api/v1/sound/mac-media", json!({})));
+    assert!(
+        std::future::poll_fn(|cx| Poll::Ready(listening.as_mut().poll(cx)))
+            .await
+            .is_pending()
+    );
+
+    let (button, ()) = tokio::join!(transport("play"), async {
+        let (status, press) = listening.await;
+        assert_eq!(status, StatusCode::OK);
+        let receipt = json!({"receipt":{"id":press["id"],"posted":true}});
+        let mut next = pin!(call(&app, "POST", "/api/v1/sound/mac-media", receipt));
+        assert!(
+            std::future::poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+    });
+    assert_eq!(button, (StatusCode::OK, Value::Null));
+    assert_eq!(calls.read().unwrap().len(), 2);
+
+    live.write().unwrap()[0]["attributes"]["source"] = json!("Spotify");
+    assert_eq!(transport("pause").await.0, StatusCode::OK);
+    assert_eq!(calls.read().unwrap()[2].0, "media_player/media_pause");
     task.abort();
 }
 

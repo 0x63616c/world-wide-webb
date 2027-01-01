@@ -1,8 +1,8 @@
 use crate::{
     AppState,
     features::{
-        alarms, booth, climate, diagnostics, host, lights, notifications, profiles, releases,
-        settings, sound, tesla, wall_switches, weather,
+        alarms, booth, climate, diagnostics, host, lights, mac_media, notifications, profiles,
+        releases, settings, sound, tesla, wall_switches, weather,
     },
 };
 use axum::{
@@ -100,6 +100,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/tesla/history", get(tesla::history))
         .route("/api/v1/tesla/commands", post(tesla::command))
         .route("/api/v1/sound", get(sound::get).post(sound::command))
+        .route("/api/v1/sound/mac-media", post(mac_media::poll))
         .route(
             "/api/v1/sound/calibration",
             post(sound::calibrate).delete(sound::clear),

@@ -17,6 +17,7 @@ pub struct AppState {
     pub shutdown: tokio::sync::watch::Sender<bool>,
     pub workers: runtime::Health,
     pub diagnostics: Arc<std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>>,
+    pub mac_media: Arc<features::mac_media::MacMedia>,
     pub light_gate: Arc<tokio::sync::Mutex<()>>,
     pub alarm_light_gate: Arc<tokio::sync::Mutex<()>>,
     /// Wakes the light enforcer so a new light intent applies immediately.
@@ -31,6 +32,7 @@ impl AppState {
             shutdown: tokio::sync::watch::channel(false).0,
             workers: Default::default(),
             diagnostics: Default::default(),
+            mac_media: Default::default(),
             alarm_light_gate: Default::default(),
             light_gate: Default::default(),
             light_wake: Default::default(),

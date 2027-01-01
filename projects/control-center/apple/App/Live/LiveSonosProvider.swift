@@ -35,6 +35,7 @@ import PanelKit
         return enqueue(.lineInGroup(sourceID, excluding))
     }
 
+    @ObservationIgnored var reportMacMediaUnavailable: (() -> Void)?
     @ObservationIgnored private let lockDefaults: UserDefaults?
     @ObservationIgnored private let api: SonosAPI
     @ObservationIgnored private var confirmedRooms: [SoundRoom] = []
@@ -232,6 +233,13 @@ import PanelKit
                     guard !Task.isCancelled, let self, self.lifecycle == generation else { return }
                     // Also covers local topology/position failures before any HTTP call.
                     PanelCommandLog.shared.record(control: "sonos.command", error: "request failed")
+                    if case .transport = operation, case .server(_, _, 424)? = error as? PanelAPIError {
+                        self.queue.removeFirst()
+                        self.render()
+                        self.reportMacMediaUnavailable?()
+                        if self.queue.isEmpty { self.mutationTask = nil }
+                        continue
+                    }
                     for _ in self.queue.dropFirst() {
                         PanelCommandLog.shared.record(control: "sonos.queued", error: "dropped: action unavailable")
                     }
@@ -278,7 +286,8 @@ import PanelKit
                 positionSeconds: sample?.position ?? 0, durationSeconds: sample?.duration ?? 0,
                 positionUpdatedAt: sample?.updatedAt ?? .distantPast,
                 sourceKind: SoundSource(rawValue: leader?.sourceKind.rawValue ?? "idle") ?? .other,
-                sourceLabel: leader?.sourceLabel, albumArtUri: leader?.albumArtUri)
+                usesMacMedia: leader?.usesMacMedia == true, sourceLabel: leader?.sourceLabel,
+                albumArtUri: leader?.albumArtUri)
         }
         render()
     }
