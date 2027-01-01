@@ -5,11 +5,9 @@ import SwiftUI
     var selection: PanelModule = .lights
     var detail = false
     var showingHome = true
-    var homeStartsInLauncher = false
     var ringHidden = false
 
     func returnHome() {
-        homeStartsInLauncher = true
         detail = false
         showingHome = true
     }

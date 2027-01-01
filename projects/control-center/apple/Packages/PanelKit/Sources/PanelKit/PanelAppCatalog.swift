@@ -7,10 +7,8 @@ public enum PanelAppFeature: String, Sendable, CaseIterable {
 }
 public enum PanelAppRoute: Sendable, Equatable {
     case feature(PanelAppFeature)
-    case settings
     case timer
     case photoBooth
-    case clock
 }
 public struct PanelAppDefinition: Identifiable, Sendable, Equatable {
     public let id: String
@@ -59,7 +57,6 @@ public struct PanelAppCatalog: Sendable {
             .init(id: "music", name: "Sonos", symbol: "hifispeaker.2.fill", accent: "#252527", route: .feature(.music)),
             .init(id: "timer", name: "Timer", symbol: "timer", accent: "#ed951c", route: .timer),
             .init(id: "booth", name: "Photo Booth", symbol: "camera.fill", accent: "#cc476b", route: .photoBooth),
-            .init(id: "settings", name: "Settings", symbol: "gearshape.fill", accent: "#707986", route: .settings),
         ]
         do { return try PanelAppCatalog(apps: definitions) } catch {
             preconditionFailure("Invalid built-in app catalog: \(error)")
@@ -69,23 +66,20 @@ public struct PanelAppCatalog: Sendable {
 
 public struct PanelShellState: Sendable, Equatable {
     public enum Screen: Sendable, Equatable {
-        case clock, launcher
+        case dashboard
         case app(String)
     }
-    public private(set) var screen: Screen = .clock
-    /// A destination covers the launcher; stale app state must not disable it if the destination vanishes visually.
-    public var launcherCanReceiveInput: Bool { screen != .clock }
+    public private(set) var screen: Screen = .dashboard
     public init() {}
-    public mutating func showLauncher() { screen = .launcher }
-    public mutating func showClock() { screen = .clock }
+    public mutating func showDashboard() { screen = .dashboard }
     @discardableResult public mutating func appDestinationDisappeared(_ id: String) -> Bool {
         guard screen == .app(id) else { return false }
-        screen = .launcher
+        screen = .dashboard
         return true
     }
     @discardableResult public mutating func open(_ id: String, catalog: PanelAppCatalog = .standard) -> Bool {
         guard let app = catalog.app(id: id) else { return false }
-        screen = app.route == .clock ? .clock : .app(id)
+        screen = .app(app.id)
         return true
     }
 }

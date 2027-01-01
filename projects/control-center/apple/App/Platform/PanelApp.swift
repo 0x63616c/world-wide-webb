@@ -330,7 +330,6 @@ struct PanelRoot: View {
                 }
                 if item.deepLink == PanelNotificationLinks.diagnostics {
                     if !navigation.showingHome { navigation.returnHome() }
-                    PanelSettingsRoute.shared.diagnosticsRequested = true
                     return true
                 }
                 return PanelNotifications.open(item, store: store, navigation: navigation)

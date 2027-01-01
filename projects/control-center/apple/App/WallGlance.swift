@@ -3,10 +3,11 @@ import SwiftUI
 struct WallGlance: View {
     let store: any HomeDataSource
     @Binding var light: Bool
-    let openApps: () -> Void
-    let openClock: () -> Void
     @AppStorage("wall.twelveHour") private var twelve = false
-    @State private var clockOptions = false
+    @State private var dayOffset = 0
+    @State private var hour: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Namespace private var highlight
     private var paper: Color { Color(uiColor: .systemBackground) }
 
     var body: some View {
@@ -15,86 +16,160 @@ struct WallGlance: View {
             VStack(spacing: 14) {
                 TimelineView(.everyMinute) { _ in
                     let date = store.now
-                    VStack(spacing: 14) {
-                        dates(date).padding(7).wallTile(h * 0.152)
-                        Button {
-                            clockOptions = true
-                        } label: {
-                            StackTime(date: date, twelve: twelve)
-                                .foregroundStyle(paper)
-                                .background(Color.primary, in: .rect(cornerRadius: 32))
+                    if h < 400 {
+                        HStack(spacing: 12) {
+                            clock(date, compact: true).frame(width: 100, height: 100)
+                            dates(date, compact: true).padding(6).wallTile(100)
                         }
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 25).onEnded { drag in
-                                if drag.translation.height < -60 { openApps() }
-                            }
-                        )
-                        .confirmationDialog("Stack", isPresented: $clockOptions) {
-                            Button(twelve ? "Use 24-hour time" : "Use 12-hour time") { twelve.toggle() }
-                            Button("Full-screen clocks", action: openClock)
-                            Button("Open apps", action: openApps)
+                    } else {
+                        VStack(spacing: 14) {
+                            dates(date, compact: false).padding(10).wallTile(h * 0.152)
+                            clock(date, compact: false).frame(height: min(304, h * 0.47))
                         }
-                        .frame(height: min(304, h * 0.47))
                     }
                 }
                 weather.wallTile()
+                    .task(id: dayOffset) {
+                        guard dayOffset != 0 else { return }
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                        dayOffset = 0
+                    }
+                    .task(id: hour) {
+                        guard hour != nil else { return }
+                        do { try await Task.sleep(for: .seconds(7)) } catch { return }
+                        hour = nil
+                    }
             }
         }
     }
 
-    private func dates(_ date: Date) -> some View {
-        HStack(spacing: 4) {
-            VStack(spacing: 5) {
-                Button(action: openApps) {
-                    Text(date, format: .dateTime.month(.abbreviated)).font(.system(size: 24, weight: .semibold))
-                        .frame(maxHeight: .infinity)
-                }.accessibilityLabel("Open apps").accessibilityIdentifier("launcher-clock")
+    private func clock(_ date: Date, compact: Bool) -> some View {
+        Button {
+            twelve.toggle()
+        } label: {
+            StackTime(date: date, twelve: twelve, compact: compact)
+                .foregroundStyle(paper)
+                .background(Color.primary, in: .rect(cornerRadius: compact ? 18 : 32))
+        }
+        .accessibilityIdentifier("stack-clock")
+        .accessibilityHint(twelve ? "Use 24-hour time" : "Use 12-hour time")
+    }
+
+    private func dates(_ date: Date, compact: Bool) -> some View {
+        let outer = compact ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 4))
+        let inner = compact ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 5))
+        return outer {
+            inner {
+                Text(
+                    PanelTimeZone.calendar.date(byAdding: .day, value: dayOffset, to: date) ?? date,
+                    format: .dateTime.month(.abbreviated)
+                ).font(.system(size: compact ? 18 : 24, weight: .semibold))
+                    .frame(maxHeight: .infinity)
+                if compact { Spacer() }
                 Button {
                     withAnimation(.smooth(duration: 0.3)) { light.toggle() }
                 } label: {
                     Image(systemName: light ? "moon" : "sun.max").contentTransition(.symbolEffect(.replace))
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(
                             .primary.opacity(0.14), in: Capsule())
-                }.accessibilityLabel(light ? "Dark mode" : "Light mode")
-            }.frame(width: 51)
-            Divider().padding(.horizontal, 3)
-            ForEach(0..<4, id: \.self) { index in
-                let day = PanelTimeZone.calendar.date(byAdding: .day, value: index, to: date) ?? date
-                VStack(spacing: 4) {
-                    Text(day, format: .dateTime.weekday(.abbreviated)).textCase(.uppercase).font(
-                        .system(size: 14, weight: .semibold))
-                    Text(day, format: .dateTime.day(.twoDigits)).font(.system(size: 28))
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .foregroundStyle(index == 0 ? paper : Color.primary)
-                    .background(index == 0 ? Color.primary : .clear, in: Capsule())
+                }.frame(width: compact ? 44 : nil).accessibilityLabel(light ? "Dark mode" : "Light mode")
+            }.frame(width: compact ? nil : 51, height: compact ? 32 : nil)
+            if !compact { Divider().padding(.horizontal, 3) }
+            HStack(spacing: 4) {
+                ForEach(0..<4, id: \.self) { index in
+                    let day = PanelTimeZone.calendar.date(byAdding: .day, value: index, to: date) ?? date
+                    Button {
+                        hour = nil
+                        withAnimation(reduce ? nil : .spring(duration: 0.34, bounce: 0.14)) { dayOffset = index }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(day, format: .dateTime.weekday(.abbreviated)).textCase(.uppercase).font(
+                                .system(size: compact ? 11 : 14, weight: .semibold))
+                            Text(day, format: .dateTime.day(.twoDigits)).font(.system(size: compact ? 21 : 28))
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .foregroundStyle(index == dayOffset ? paper : Color.primary)
+                            .background {
+                                if index == dayOffset { Capsule().matchedGeometryEffect(id: "day", in: highlight) }
+                            }
+                    }.accessibilityAddTraits(index == dayOffset ? .isSelected : [])
+                        .accessibilityLabel(Text(day, format: .dateTime.weekday(.wide).month().day()))
+                }
             }
         }
     }
     @ViewBuilder private var weather: some View {
         if store.status(for: .weather) == .live {
-            let w = store.weather
-            VStack(spacing: 2) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(w.condition)
-                        Text("\(w.temperature)°").font(.system(size: 70)).tracking(-4)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing) {
-                        Text("H \(w.high)°")
-                        Text("L \(w.low)°")
-                    }.foregroundStyle(.secondary)
-                }.padding(.horizontal, 5)
-                trend(w.hours.map(\.temperature))
-                HStack(spacing: 8) {
-                    solar(w.sunrise, "sunrise")
-                    Divider().frame(height: 23)
-                    solar(w.sunset, "sunset")
-                }.font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 40).background(
-                    .primary.opacity(0.13), in: .rect(cornerRadius: 15))
-            }.padding(9)
+            if dayOffset > 0 {
+                forecast
+            } else {
+                let w = store.weather
+                let sample = hour.flatMap { w.hours.indices.contains($0) ? w.hours[$0] : nil }
+                VStack(spacing: 2) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if let sample {
+                                HStack(spacing: 5) {
+                                    if let instant = sample.instant {
+                                        Text(instant, style: .time)
+                                    } else {
+                                        Text(sample.time)
+                                    }
+                                    Text(sample.condition ?? "")
+                                }.font(.system(size: 17))
+                            } else {
+                                Text(w.condition)
+                            }
+                            Text("\(sample?.temperature ?? w.temperature)°").font(.system(size: 70)).tracking(-4)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing) {
+                            Text("H \(w.high)°")
+                            Text("L \(w.low)°")
+                        }.foregroundStyle(.secondary)
+                    }.padding(.horizontal, 4).padding(.top, 2)
+                    trend(w.hours.map(\.temperature))
+                    HStack(spacing: 8) {
+                        solar(w.sunrise, "sunrise")
+                        Divider().frame(height: 23)
+                        solar(w.sunset, "sunset")
+                    }.font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 40).background(
+                        .primary.opacity(0.13), in: .rect(cornerRadius: 15))
+                }.padding(10)
+            }
         } else {
             Text("Weather unavailable")
+        }
+    }
+    static func key(_ date: Date, offset: Int) -> String {
+        let calendar = PanelTimeZone.calendar
+        let d = calendar.date(byAdding: .day, value: offset, to: date) ?? date
+        return String(
+            format: "%04d-%02d-%02d", calendar.component(.year, from: d), calendar.component(.month, from: d),
+            calendar.component(.day, from: d))
+    }
+    @ViewBuilder private var forecast: some View {
+        if let day = store.weather.days.first(where: { $0.date == Self.key(store.now, offset: dayOffset) }) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(WeatherPresentation.condition(code: day.weatherCode)).font(.system(size: 22))
+                HStack(alignment: .firstTextBaseline) {
+                    Text("H")
+                    Text("\(day.hi,specifier:"%.0f")°").font(.system(size: 47))
+                    Spacer()
+                    Text("L")
+                    Text("\(day.lo,specifier:"%.0f")°").font(.system(size: 47))
+                }
+                if let chance = day.precipProbability {
+                    HStack {
+                        Image(systemName: "drop")
+                        Text("Precipitation")
+                        Spacer()
+                        Text("\(chance, specifier:"%.0f")%")
+                    }
+                    .padding(12).background(.primary.opacity(0.1), in: .rect(cornerRadius: 14))
+                }
+            }.padding(15)
+        } else {
+            Text("Forecast unavailable")
         }
     }
     private func solar(_ date: Date?, _ image: String) -> some View {
@@ -104,33 +179,54 @@ struct WallGlance: View {
         }.frame(maxWidth: .infinity)
     }
     private func trend(_ values: [Int]) -> some View {
-        Canvas { context, size in
-            guard values.count > 1, let low = values.min(), let high = values.max() else { return }
-            let step = size.width / CGFloat(values.count - 1)
-            var path = Path()
-            var last = CGPoint.zero
-            for (i, value) in values.enumerated() {
-                let point = CGPoint(
-                    x: CGFloat(i) * step,
-                    y: high == low
-                        ? size.height / 2 : 2 + max(0, size.height - 8) * CGFloat(high - value) / CGFloat(high - low))
-                if i == 0 {
-                    path.move(to: point)
-                } else {
-                    path.addCurve(
-                        to: point, control1: CGPoint(x: last.x + step / 2, y: last.y),
-                        control2: CGPoint(x: point.x - step / 2, y: point.y))
+        GeometryReader { geo in
+            Canvas { context, size in
+                guard values.count > 1, let low = values.min(), let high = values.max() else { return }
+                let step = size.width / CGFloat(values.count - 1)
+                var path = Path()
+                var last = CGPoint.zero
+                for (i, value) in values.enumerated() {
+                    let point = CGPoint(
+                        x: CGFloat(i) * step,
+                        y: high == low
+                            ? size.height / 2
+                            : 2 + max(0, size.height - 8) * CGFloat(high - value) / CGFloat(high - low))
+                    if i == (hour ?? 0) {
+                        let x = min(size.width - 5, max(5, point.x))
+                        let y = min(size.height - 5, max(5, point.y))
+                        let dot = Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8))
+                        context.stroke(dot, with: .color(paper), lineWidth: 4)
+                        context.fill(dot, with: .foreground)
+                    }
+                    if i == 0 {
+                        path.move(to: point)
+                    } else {
+                        path.addCurve(
+                            to: point, control1: CGPoint(x: last.x + step / 2, y: last.y),
+                            control2: CGPoint(x: point.x - step / 2, y: point.y))
+                    }
+                    last = point
                 }
-                last = point
+                context.stroke(path, with: .foreground, lineWidth: 2)
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                path.addLine(to: CGPoint(x: 0, y: size.height))
+                context.fill(
+                    path,
+                    with: .linearGradient(
+                        Gradient(colors: [.primary.opacity(0.35), .clear]), startPoint: .zero,
+                        endPoint: CGPoint(x: 0, y: size.height)))
             }
-            context.stroke(path, with: .foreground, lineWidth: 2)
-            path.addLine(to: CGPoint(x: size.width, y: size.height))
-            path.addLine(to: CGPoint(x: 0, y: size.height))
-            context.fill(
-                path,
-                with: .linearGradient(
-                    Gradient(colors: [.primary.opacity(0.35), .clear]), startPoint: .zero,
-                    endPoint: CGPoint(x: 0, y: size.height)))
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { drag in
+                    let fraction = min(1, max(0, drag.location.x / max(1, geo.size.width)))
+                    hour = Int((fraction * CGFloat(max(0, values.count - 1))).rounded())
+                }
+            )
+            .accessibilityElement().accessibilityLabel("Hourly forecast")
+            .accessibilityAdjustableAction { direction in
+                hour = min(max(0, values.count - 1), max(0, (hour ?? 0) + (direction == .increment ? 1 : -1)))
+            }
         }
     }
 }
@@ -138,6 +234,7 @@ struct WallGlance: View {
 struct StackTime: View {
     let date: Date
     var twelve = false
+    var compact = false
     static func digits(_ date: Date, twelve: Bool = false) -> [Int] {
         let calendar = PanelTimeZone.calendar
         let hour = calendar.component(.hour, from: date)
@@ -157,7 +254,7 @@ struct StackTime: View {
                 let w: CGFloat = a == 1 ? 79 : 105
                 let span: CGFloat = (a == 1 || b == 1 ? 293 : 337) * 0.93
                 var pair = context
-                pair.translateBy(x: -span / 2 - 6, y: row == 0 ? -181 : 14)
+                pair.translateBy(x: -span / 2 + 1, y: row == 0 ? -181 : 14)
                 pair.scaleBy(x: span / (w + 33 + (b == 1 ? 79 : 105)), y: 1.02)
                 for d in [a, b] {
                     pair.stroke(
@@ -167,10 +264,13 @@ struct StackTime: View {
                 }
             }
         }
+        .padding(.bottom, compact && twelve ? 14 : 0)
         .overlay(alignment: .bottomTrailing) {
             if twelve {
-                Text(PanelTimeZone.calendar.component(.hour, from: date) < 12 ? "AM" : "PM").font(.caption.bold())
-                    .padding(12)
+                Text(PanelTimeZone.calendar.component(.hour, from: date) < 12 ? "AM" : "PM").font(
+                    .system(size: 10, weight: .bold)
+                ).padding(.trailing, compact ? 0 : 12).padding(.bottom, compact ? 4 : 7).frame(
+                    maxWidth: compact ? .infinity : nil)
             }
         }
         .accessibilityLabel(Text(date, style: .time))

@@ -1,8 +1,9 @@
 # World Wide Webb
 
 Native SwiftUI home control for iPad and iPhone/Duo, with a Rust backend, SQLite and OpenTofu.
-The dashboard opens with the 24-hour Stack clock. Tap the clock for time format and full-screen
-faces, or swipe up on it to open the retained launcher. Tap the month for the same launcher.
+The dashboard opens with the 24-hour Stack clock. Tap it to switch between 12 and 24 hours.
+Select a date to see its forecast or drag across today’s temperature curve for hourly readings.
+Tap the room name for individual lamps or White & color to change the tone.
 The master speaker slider preserves the balance of Desk, Bathroom, Bedroom and Kitchen.
 TV stays separate. Room lighting edits preserve individually switched-off lamps unless
 the whole room is off. Read, Relax, Movie and Night activate all eight lamps.
@@ -32,18 +33,5 @@ extend to the display edges; controls retain directional safe-area insets. Prese
 density and grid columns follow available width, and system concentric shapes follow
 the actual display corners. Layout never forces an orientation or a physical screen size.
 
-The launcher adds columns as space permits, and its profile control
-uses the active camera reservation. Climate artwork fills the window while controls respect
-safe areas; its mode/fan menu scrolls in short windows. App navigation uses the native zoom
-transition with the icon's rounded source shape for both opening and closing.
-
-Profiles are stored on the panel server and appear on each connected device when the launcher opens.
-Tap a profile to switch; hold it to edit. The selected profile is a device preference.
-Adding, editing and deleting a profile require the panel PIN;
-deleting removes it for every device. Existing device-local profiles are not imported.
-
-For the green clock/launcher rendering regression, capture the selected native display with
-`xcrun simctl io <device> screenshot --display=<id> /tmp/canvas.png`, then run
-`bash tools/test_canvas_layout.sh /tmp/canvas.png`. It rejects the shifted right/bottom
-black strips independently of the app's reported frame. Keep captures outside Git.
-
+The dashboard replaces the app grid and Settings. The panel retains existing preferences,
+server profiles and media. Native alarm and notification destinations return to the dashboard.

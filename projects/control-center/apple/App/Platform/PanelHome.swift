@@ -40,7 +40,6 @@ struct PanelHome: View {
     var body: some View {
         HomeView(
             store: presentation.store,
-            initialFace: presentation.navigation.homeStartsInLauncher ? HomeFacePage.home : HomeFacePage.clock,
             managedTimer: timer
         )
         .environment(\.homeIntegration, presentation)

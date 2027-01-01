@@ -49,141 +49,35 @@ struct HomeView: View {
     @Environment(NotificationCenter.self) private var notifications: NotificationCenter?
     var initialTile: HomeTile?
     var demo = false
-    var initialFace = 0
     var onWake: () -> Void = {}
     @State private var shell = PanelShellState()
     @State private var timer: PanelTimerStore
     @State private var brightnessPreview = PanelBrightnessPreview()
     private let runsTimer: Bool
     private var display = PanelDisplayPreferences()
-    @AppStorage("panel.clockFace") private var clockFace = PanelClockFace.green
-    /// Horizontal offset of the current face. A swipe commits the new face as soon as the
-    /// finger lifts and springs the offset back to zero, so the next swipe can start at once.
-    @State private var fullClock = false
-    @State private var faceOffset: CGFloat = 0
-    /// True from the first horizontal drag until the last settle finishes; freezes the faces.
-    @State private var faceMoving = false
-    @State private var faceSettles = 0
     private var keepsAwake: Bool { timer.keepsScreenAwake }
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motionPhase) private var inheritedMotionPhase
-    @Namespace private var zoom
     @State private var showingSplash = true
     @State private var splashShownAt = ContinuousClock.now
     @State private var displayCornerRadius: CGFloat = 0
     private let catalog = PanelAppCatalog.standard
     init(
         store: any HomeDataSource, initialTile: HomeTile? = nil, demo: Bool = false,
-        initialFace: Int = 0, managedTimer: PanelTimerStore? = nil, onWake: @escaping () -> Void = {}
+        managedTimer: PanelTimerStore? = nil, onWake: @escaping () -> Void = {}
     ) {
         self.store = store
         self.initialTile = initialTile
         self.demo = demo
-        self.initialFace = initialFace
         _timer = State(initialValue: managedTimer ?? PanelTimerStore())
         runsTimer = managedTimer == nil
         self.onWake = onWake
     }
 
-    private var showingClock: Bool { shell.screen == .clock }
     private var selected: PanelAppDefinition? {
         if case .app(let id) = shell.screen { return catalog.app(id: id) }
         return nil
     }
-    private func adjacentFace(by step: Int) -> PanelClockFace {
-        let faces = PanelClockFace.allCases
-        let index = faces.firstIndex(of: clockFace) ?? 0
-        return faces[(index + step + faces.count) % faces.count]
-    }
-
-    private func settleFace(by step: Int, width: CGFloat, commit: Bool = true) {
-        if commit {
-            // Swap to the next face where it already sits, so nothing visibly moves.
-            var swap = Transaction()
-            swap.disablesAnimations = true
-            withTransaction(swap) {
-                clockFace = adjacentFace(by: step)
-                faceOffset += CGFloat(step) * (width + 24)
-            }
-        }
-        faceMoving = true
-        faceSettles += 1
-        let settle = faceSettles
-        withAnimation(ClockLauncherMotion.swipePop.animation, completionCriteria: .removed) {
-            faceOffset = 0
-        } completion: {
-            // A newer swipe owns the motion now.
-            if settle == faceSettles { faceMoving = false }
-        }
-    }
-
-    private func faceDragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14)
-            .onChanged { gesture in
-                guard abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
-                faceMoving = true
-                faceSettles += 1
-                // Retargets any settle still in flight instead of waiting for it to finish.
-                withAnimation(.interactiveSpring(duration: 0.18)) {
-                    faceOffset = min(width, max(-width, gesture.translation.width))
-                }
-            }
-            .onEnded { gesture in
-                let movement = gesture.translation
-                guard abs(movement.width) > abs(movement.height) else {
-                    if faceMoving { settleFace(by: 0, width: width, commit: false) }
-                    if movement.height < -60 || gesture.predictedEndTranslation.height < -150 { home() }
-                    return
-                }
-                let projected = gesture.predictedEndTranslation.width
-                let step = movement.width < 0 ? 1 : -1
-                let commit = abs(movement.width) >= width * 0.18 || -CGFloat(step) * projected >= width * 0.24
-                settleFace(by: step, width: width, commit: commit)
-            }
-    }
-
-    @ViewBuilder private func clockSurface(width: CGFloat) -> some View {
-        let offset = faceOffset
-        let distance = width + 24
-
-        clockDial(clockFace)
-            .id(clockFace)
-            .transition(.identity)
-            // Render-only transforms keep the concentric clip resolved at the
-            // resting full-display frame, so swiping faces keep the display corners.
-            .visualEffect { content, _ in
-                content.scaleEffect(Self.faceScale(offset, distance)).offset(x: offset)
-            }
-
-        if faceMoving || offset != 0 {
-            // Both neighbours, so a face is ready on whichever side an interrupted swipe reveals.
-            ForEach([-1, 1], id: \.self) { step in
-                let position = offset + CGFloat(step) * distance
-                clockDial(adjacentFace(by: step))
-                    .visualEffect { content, _ in
-                        content.scaleEffect(Self.faceScale(position, distance)).offset(x: position)
-                    }
-            }
-        }
-    }
-
-    nonisolated private static func faceScale(_ position: CGFloat, _ distance: CGFloat) -> CGFloat {
-        1 - min(1, abs(position) / max(1, distance)) * 0.12
-    }
-
-    private func clockDial(_ face: PanelClockFace) -> some View {
-        PresenceClockFace(store: store, face: face, countdown: timer.countdown)
-            // Freeze the clock while it is covered (launcher/app) or moving (face swipe).
-            .environment(\.motionPhase, clockIsStill ? inheritedMotionPhase : 0)
-            .clipShape(DisplayCorners.shape(displayCornerRadius))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    private var clockIsStill: Bool {
-        selected == nil && showingClock && !faceMoving
-    }
-
     /// The splash stays up at least this long, even when the first weather response is quicker.
     private static let minimumSplash: Duration = .seconds(1)
 
@@ -198,17 +92,8 @@ struct HomeView: View {
     }
 
     private func home() {
-        if let selected {
-            PanelEventLog.shared.record(category: "navigation", action: "app.\(selected.id).close_requested")
-        }
-        PanelEventLog.shared.record(category: "navigation", action: "launcher.open")
-        withAnimation(selected == nil ? .spring(duration: 0.3, bounce: 0) : .smooth(duration: 0.4)) {
-            shell.showLauncher()
-        }
-    }
-    private func clock() {
-        PanelEventLog.shared.record(category: "navigation", action: "clock.open")
-        withAnimation(.spring(duration: 0.3, bounce: 0)) { shell.showClock() }
+        guard selected != nil else { return }
+        withAnimation(.smooth(duration: 0.3)) { shell.showDashboard() }
     }
     private var appPath: Binding<[String]> {
         Binding(
@@ -217,47 +102,17 @@ struct HomeView: View {
                 if let id = path.last {
                     _ = shell.open(id, catalog: catalog)
                 } else if selected != nil {
-                    // A system pop returns to Apps, but must not overwrite an
-                    // explicit idle return to the clock (also an empty path).
-                    shell.showLauncher()
+                    shell.showDashboard()
                 }
             })
     }
     var body: some View {
         NavigationStack(path: appPath) {
             PanelCanvas { size in
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    ZStack {
-                        if fullClock {
-                            clockSurface(width: size.width)
-                                .frame(width: size.width, height: size.height)
-                            Color.clear.contentShape(.rect)
-                                .onTapGesture { fullClock = false }
-                                .gesture(faceDragGesture(width: size.width))
-                                .accessibilityLabel("Back to dashboard")
-                        } else {
-                            WallDashboard(store: store, openApps: home, openClock: { fullClock = true })
-                                .allowsHitTesting(showingClock)
-                                .accessibilityHidden(!showingClock)
-                        }
-                        AppLauncher(
-                            apps: catalog.apps, open: open, close: clock, isPresented: !showingClock && selected == nil,
-                            namespace: zoom
-                        )
-                        .environment(\.motionPhase, selected == nil && !showingClock ? nil : 0)
-                        .background {
-                            LauncherGlassSurface(displayCornerRadius: displayCornerRadius)
-                        }
-                        .clipShape(DisplayCorners.shape(displayCornerRadius))
-                        .frame(width: size.width, height: size.height)
-                        // Render-only slide keeps the concentric corners resolved at rest.
-                        .visualEffect { content, _ in content.offset(y: showingClock ? size.height : 0) }
-                        .allowsHitTesting(shell.launcherCanReceiveInput)
-                        .accessibilityHidden(!shell.launcherCanReceiveInput)
-                    }
-                }.frame(width: size.width, height: size.height).clipped()
-                    .environment(\.colorScheme, .dark).foregroundStyle(.white).tint(.white)
+                WallDashboard(store: store)
+                    .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(selected == nil)
+                    .accessibilityHidden(selected != nil)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
@@ -267,7 +122,6 @@ struct HomeView: View {
                             .frame(width: size.width, height: size.height)
                     }
                     .toolbar(.hidden, for: .navigationBar)
-                    .navigationTransition(.zoom(sourceID: app.id, in: zoom))
                     .onDisappear {
                         if shell.appDestinationDisappeared(id) {
                             PanelEventLog.shared.record(
@@ -289,18 +143,12 @@ struct HomeView: View {
                 PanelSplash().transition(.opacity)
             }
         }
-        // Hold the splash until the first weather response decides the day/night face.
         .onChange(of: store.status(for: .weather) == .loading, initial: true) { _, loading in
             if !loading { dismissSplash() }
         }
         .task {
             try? await Task.sleep(for: .seconds(3))
             dismissSplash()
-        }
-        .onChange(of: PanelSettingsRoute.shared.diagnosticsRequested, initial: true) { _, requested in
-            // Settings consumes the request once it is on screen.
-            guard requested, selected?.route != .settings, let app = catalog.app(id: "settings") else { return }
-            open(app)
         }
         .onChange(of: timer.openRequested, initial: true) { _, requested in
             guard requested, let app = catalog.app(id: "timer") else { return }
@@ -322,7 +170,6 @@ struct HomeView: View {
                 }
             #endif
             guard selected == nil else { return }
-            if initialFace != HomeFacePage.clock { shell.showLauncher() }
             if let initialTile,
                 let app = catalog.apps.first(where: { definition in
                     if case .feature(let feature) = definition.route {
@@ -346,23 +193,12 @@ struct HomeView: View {
         }
         .modifier(
             PanelIdleDimming(
-                onIdle: clock, timeout: display.returnToClockSeconds, inhibited: keepsAwake, onWake: onWake)
+                onIdle: home, timeout: display.returnToClockSeconds, inhibited: keepsAwake, onWake: onWake)
         )
         .environment(brightnessPreview)
-        #if targetEnvironment(simulator)
-            .background {
-                Button("Open apps") { if showingClock || selected != nil { home() } else { clock() } }
-                .keyboardShortcut(.escape, modifiers: [])
-                .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-            }
-        #endif
     }
     private func open(_ app: PanelAppDefinition) {
         PanelEventLog.shared.record(category: "navigation", action: "app.\(app.id).open")
-        if app.route == .clock {
-            clock()
-            return
-        }
         withAnimation(.smooth(duration: 0.4)) {
             _ = shell.open(app.id, catalog: catalog)
         }
@@ -380,7 +216,6 @@ struct HomeView: View {
         VStack(spacing: 0) {
             Group {
                 switch app.route {
-                case .settings: PanelSettingsPage(back: home)
                 case .timer: PanelTimerPage(timer: timer)
                 case .photoBooth:
                     if let booth = integration?.photoBooth(close: home) {
@@ -391,7 +226,6 @@ struct HomeView: View {
                         }
                         .safeAreaInset(edge: .top, spacing: 0) { PanelAppNavigationBar(back: home) }
                     }
-                case .clock: EmptyView()
                 case .feature(let feature):
                     if let integration {
                         integration.destination(feature.homeTile, close: home)
@@ -404,7 +238,7 @@ struct HomeView: View {
                 .accessibilityIdentifier("app-screen-\(app.id)")
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if app.route != .timer && app.route != .photoBooth && app.route != .settings
+                if app.route != .timer && app.route != .photoBooth
                     && app.route != .feature(.climate)
                 {
                     PanelAppNavigationBar(back: home)
@@ -422,7 +256,6 @@ struct HomeView: View {
             .scrollBounceBehavior(.basedOnSize)
             .background(Color.black)
             .accessibilityAction(.escape) { home() }
-            .accessibilityAction(named: "Open apps") { home() }
             .environment(\.motionPhase, inheritedMotionPhase)
             .onKeyPress(.escape) {
                 home()
@@ -454,10 +287,6 @@ extension PanelAppFeature {
         case .wifi: .wifi
         }
     }
-}
-/// Pager order. The clock is the first face (WWW-68).
-enum HomeFacePage {
-    static let clock = 0, home = 1
 }
 struct TileFace: View {
     let tile: HomeTile

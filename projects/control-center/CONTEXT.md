@@ -1,8 +1,7 @@
 # Domain language
 
 **Panel**: the physical iPad home-control installation. **App**: the shared native SwiftUI experience,
-including iPhone/Duo. **Clock**: the first surface on every platform. **Launcher**: the slide-up
-entry to retained features. **Feature provider**: client state and actions shared by feature views.
+including iPhone/Duo. **Dashboard**: the shared starting point and return destination. **Stack**: its two-row clock. **Feature provider**: client state and actions shared by feature views.
 
 **Desired state** is a requested device setting; **reported state** is the actual Home Assistant observation.
 A **command ownership window** prevents a stale observation overwriting fresh user intent. Physical switches

@@ -19,6 +19,7 @@ import XCTest
         await provider.refresh()
         XCTAssertEqual(provider.availability, .live)
         let snapshot = try XCTUnwrap(provider.snapshot)
+        XCTAssertEqual(provider.weatherState?.days.first?.hi, 72)
         XCTAssertEqual(snapshot.city, "Example City")
         XCTAssertEqual(snapshot.temperature, 63)
         XCTAssertEqual(snapshot.high, 68)
@@ -69,20 +70,20 @@ import XCTest
         provider.startPolling()
         await fulfillment(of: [clock.firstSleep], timeout: 1)
         let initialCount = await transport.count
-        XCTAssertEqual(initialCount, 2)
+        XCTAssertEqual(initialCount, 3)
         XCTAssertEqual(clock.delays, [.seconds(600)])
 
         clock.advance()
         await fulfillment(of: [clock.secondSleep], timeout: 1)
         let refreshedCount = await transport.count
-        XCTAssertEqual(refreshedCount, 4)
+        XCTAssertEqual(refreshedCount, 6)
         XCTAssertEqual(clock.delays, [.seconds(600), .seconds(600)])
 
         provider.stop()
         await fulfillment(of: [clock.cancelled], timeout: 1)
         clock.advance()
         let stoppedCount = await transport.count
-        XCTAssertEqual(stoppedCount, 4)
+        XCTAssertEqual(stoppedCount, 6)
     }
 
     func testPresentationMappings() {
@@ -118,7 +119,9 @@ private actor WeatherProviderTransport: PanelTransport {
         count += 1
         let data: Data
         if mode == .failure { throw URLError(.notConnectedToInternet) }
-        if request.url!.path.hasSuffix("weather/now") {
+        if request.url!.path.hasSuffix("weather/daily") {
+            data = Data(#"[{"date":"2026-10-30","hi":72,"lo":50,"weatherCode":2}]"#.utf8)
+        } else if request.url!.path.hasSuffix("weather/now") {
             data = Data(
                 #"{"temp":62.5,"cond":"Partly Cloudy","ic":"cloud-sun","hi":68,"lo":51,"feels":60,"hum":70,"wind":9.5,"uvIndex":3,"precipProbability":20,"sunsetIso":"","sunriseIso":"","tomorrowSunriseIso":"","solarLabel":"Sunset","solarValue":"6:10 PM","city":"Example City"}"#
                     .utf8)

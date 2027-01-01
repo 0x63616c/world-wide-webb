@@ -233,6 +233,7 @@
                 case "controls.list": file = "all-on.json"
                 case "climate.get": file = climateOff ? "climate/off.json" : "climate/cool.json"
                 case "wifi.guestQr": file = "wifi/hybrid.json"
+                case "weather.daily": file = "weather/daily.json"
                 case "weather.now": file = "weather/now.json"
                 case "weather.hourly": file = "weather/hourly.json"
                 case "sound.soundSystem": file = sonosPlayback ? "sonos/playback.json" : "sonos/rooms.json"

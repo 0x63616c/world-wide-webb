@@ -25,12 +25,12 @@ struct WallAudio: View {
         GeometryReader { geo in
             let h = geo.size.height
             VStack(spacing: 14) {
-                player.padding(12).wallTile(h * 0.152)
+                player.padding(14).wallTile(h * 0.152)
                 VStack(spacing: 0) {
                     ForEach(WallSpeaker.music, id: \.self) { row($0) }
                 }.padding(.horizontal, 14).padding(.vertical, 5).wallTile()
                 row(.tv).padding(.horizontal, 14).wallTile(h * 0.13)
-                car.padding(15).wallTile(h * 0.22)
+                car.padding(14).wallTile(h * 0.22)
             }
         }
     }
@@ -80,7 +80,10 @@ struct WallAudio: View {
         let room = speaker.room(in: store.rooms)
         let muted = room?.muted == true
         return HStack(spacing: 12) {
-            WallLevel(label: speaker.name, value: room?.rawVolume) { level in
+            WallLevel(
+                label: speaker.name, value: room?.rawVolume, muted: room?.muted == true,
+                leadingIcon: speaker == .tv ? "tv" : nil
+            ) { level in
                 if let room { store.send(.rawVolume(room.id, level)) }
             }.id(room?.id)
             Button {
@@ -104,7 +107,7 @@ struct WallAudio: View {
                         ).rotationEffect(.degrees(-90))
                     )
                     .overlay(Text("\(data.pct)%").font(.system(size: 32)).padding(10))
-                    .frame(maxWidth: 114)
+                    .frame(maxWidth: 114).padding(4.5)
                 Divider()
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tesla").font(.system(size: 21))
@@ -113,8 +116,9 @@ struct WallAudio: View {
                         Text("mi")
                     }
                     HStack(spacing: 5) {
-                        if data.charging { Image(systemName: "bolt.fill") }
-                        Text(data.chargeLabel).foregroundStyle(.secondary)
+                        if data.charging && store.tesla.availability != .offline { Image(systemName: "bolt.fill") }
+                        Text(store.tesla.availability == .offline ? "Last known" : data.chargeLabel).foregroundStyle(
+                            .secondary)
                     }.font(.system(size: 18))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

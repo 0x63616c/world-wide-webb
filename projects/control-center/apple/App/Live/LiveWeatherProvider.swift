@@ -8,6 +8,7 @@ import PanelKit
 struct LiveWeatherSnapshot: Equatable {
     let now: WeatherNow
     let hourly: [WeatherHour]
+    var days: [WeatherDay] = []
     var city: String { now.city }
     var temperature: Int { Self.boundedInt(now.temp) }
     var condition: String { now.cond }
@@ -25,7 +26,9 @@ struct LiveWeatherSnapshot: Equatable {
                 id: index, time: Self.hourLabel(hour, index: index, timeZone: .current),
                 temperature: Self.boundedInt(hour.temp),
                 feels: Self.boundedInt(hour.feels),
-                symbol: WeatherPresentation.symbol(icon: hour.ic, isDay: hour.isDay))
+                symbol: WeatherPresentation.symbol(icon: hour.ic, isDay: hour.isDay),
+                instant: SolarClock.timestamp(hour.isoTime),
+                condition: WeatherPresentation.condition(code: hour.weatherCode))
         }
     }
     private static func boundedInt(_ value: Double) -> Int {
@@ -124,7 +127,10 @@ enum WeatherPresentation {
                 setAvailability(.unavailable("Weather forecast is not available yet."))
                 return
             }
-            let value = LiveWeatherSnapshot(now: result.0, hourly: result.1)
+            // Day tiles are optional. A daily outage must not suppress current conditions.
+            let days = (try? await api.daily()) ?? []
+            guard !Task.isCancelled, generation == started else { return }
+            let value = LiveWeatherSnapshot(now: result.0, hourly: result.1, days: days)
             if snapshot != value {
                 snapshot = value
                 cachedState = nil
@@ -149,7 +155,7 @@ enum WeatherPresentation {
         let zone = TimeZone.current.identifier
         if let cachedState, cachedState.zone == zone { return cachedState.value }
         let value = WeatherState(
-            sunrise: SolarClock.timestamp(snapshot.now.sunriseIso),
+            days: snapshot.days, sunrise: SolarClock.timestamp(snapshot.now.sunriseIso),
             sunset: SolarClock.timestamp(snapshot.now.sunsetIso),
             nextSunrise: SolarClock.timestamp(snapshot.now.tomorrowSunriseIso),
             city: snapshot.city, temperature: snapshot.temperature, condition: snapshot.condition,

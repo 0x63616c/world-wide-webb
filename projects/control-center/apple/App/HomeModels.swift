@@ -139,8 +139,11 @@ struct HourForecast: Identifiable, Equatable {
     let temperature: Int
     let feels: Int
     let symbol: String
+    var instant: Date? = nil
+    var condition: String? = nil
 }
 struct WeatherState: Equatable {
+    var days: [WeatherDay] = []
     var sunrise: Date? = nil
     var sunset: Date? = nil
     var nextSunrise: Date? = nil
