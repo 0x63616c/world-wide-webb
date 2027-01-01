@@ -17,8 +17,8 @@ from pathlib import Path
 
 
 def safe_plan(plan):
-    # Removing the explicitly retired app and Beszel hostnames is allowed; retained
-    # services and the shared tunnel may not be destroyed by an automatic release.
+    # Removing the explicitly retired app, Beszel and Penpot hostnames is allowed;
+    # retained services and the shared tunnel may not be destroyed by an automatic release.
     retired = {
         'cloudflare_dns_record.home["app"]',
         'cloudflare_zero_trust_access_application.home["app"]',
@@ -27,6 +27,8 @@ def safe_plan(plan):
         "cloudflare_zero_trust_access_policy.devices[0]",
         'cloudflare_dns_record.home["beszel"]',
         'cloudflare_zero_trust_access_application.home["beszel"]',
+        'cloudflare_dns_record.home["penpot"]',
+        'cloudflare_zero_trust_access_application.home["penpot"]',
     }
     for change in plan.get("resource_changes", []):
         if "delete" in change.get("change", {}).get("actions", []) and change["address"] not in retired:
