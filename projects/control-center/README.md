@@ -1,7 +1,7 @@
 # World Wide Webb
 
 Native SwiftUI home control for iPad and iPhone/Duo, with a Rust backend, SQLite and OpenTofu.
-The dashboard opens with the 24-hour Stack clock. Tap it for the Los Angeles skyline, time format and timeline.
+The Stack clock uses 12-hour time without AM or PM. Tap it for the Los Angeles skyline and timeline.
 Drag the timeline to explore today and tap Live to return. Only available forecast hours show temperatures.
 Select a date for its forecast or drag across today’s temperature curve for hourly readings.
 
@@ -9,7 +9,9 @@ Drag from anywhere on a level to adjust it relative to its current value. Releas
 Tap Sonos to expand the mixer. Master volume preserves the balance of Desk, Bathroom,
 Bedroom and Kitchen. TV stays separate.
 
-Individual lamps opens all eight switches, white presets and color controls. The dashboard
+Tap − or + to change the temperature by 1°F. Tap the middle of the tile for Cool, Heat, Off and fan controls.
+
+Individual lamps opens all eight switches, scenes, white presets and color controls. The dashboard
 dial adjusts active lamps. A room edit keeps switched-off lamps off unless the whole room is off.
 Hold a scene to preview, or tap Read, Relax, Movie or Night to activate all eight lamps.
 After All lights off, Restore turns the previously lit devices back on using their retained settings.

@@ -5,6 +5,31 @@ import XCTest
 @testable import Panel
 
 @MainActor final class WallTests: XCTestCase {
+    func testTemperatureStepsRespectTheModeAndLimits() throws {
+        let store = MockHomeDataSource()
+        XCTAssertNil(store.climate.temperatureStep(2))
+        var invalid = store.climate
+        invalid.target = .max
+        XCTAssertNil(invalid.temperatureStep(1))
+        store.send(try XCTUnwrap(store.climate.temperatureStep(1)))
+        XCTAssertEqual(store.climate.target, 71)
+        store.send(.mode(.heat))
+        store.send(try XCTUnwrap(store.climate.temperatureStep(-1)))
+        XCTAssertEqual(store.climate.target, 70)
+        store.send(.target(67))
+        XCTAssertNil(store.climate.temperatureStep(-1))
+        store.send(.target(77))
+        XCTAssertNil(store.climate.temperatureStep(1))
+        store.send(.mode(.heatCool))
+        store.send(try XCTUnwrap(store.climate.temperatureStep(-1)))
+        XCTAssertEqual(store.climate.low, 67)
+        XCTAssertEqual(store.climate.high, 73)
+        XCTAssertNil(store.climate.temperatureStep(-1))
+        store.send(.mode(.off))
+        XCTAssertNil(store.climate.temperatureStep(1))
+        XCTAssertNil(store.climate.temperatureStep(-1))
+    }
+
     func testRelativeDragStartsFromCurrentLevelAndReversesAtLimits() {
         var track = RelativeLevel(65)
         XCTAssertEqual(track.sample(0, length: 200), 65)
@@ -28,6 +53,18 @@ import XCTest
         store.send(.roomVolumes(mix.adjusted(to: value)))
         XCTAssertEqual(WallSpeaker.tv.room(in: store.rooms)?.rawVolume, tv)
         XCTAssertEqual(WallSpeaker.balance(store.rooms).levels, mix.adjusted(to: value))
+    }
+
+    func testActiveSceneRequiresAllLampsToMatch() throws {
+        var lamps = MockHomeDataSource().lamps
+        lamps.on = Array(repeating: true, count: LampState.ids.count)
+        for id in LampState.ids {
+            let data = Data(#"{"id":"\#(id)","available":true,"on":true,"brightness":85,"color":{"kelvin":3900}}"#.utf8)
+            lamps.readings[id] = try JSONDecoder().decode(PanelLamp.self, from: data)
+        }
+        XCTAssertEqual(WallScenes.activeName(in: lamps), "Read")
+        lamps.on[0] = false
+        XCTAssertNil(WallScenes.activeName(in: lamps))
     }
 
     func testRestoreTargetsOnlyPreviouslyLitDevices() throws {
@@ -63,7 +100,7 @@ import XCTest
             PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12, minute: 59)))
         let next = WallClock.sample(780, on: date)
         XCTAssertEqual(StackTime.digits(date), [1, 2, 5, 9])
-        XCTAssertEqual(StackTime.digits(next), [1, 3, 0, 0])
+        XCTAssertEqual(StackTime.digits(next), [0, 1, 0, 0])
         XCTAssertEqual(WallClock.minute(next), 780)
         var weather = WeatherState()
         weather.hours = [HourForecast(id: 0, time: "1pm", temperature: 62, feels: 60, symbol: "sun.max", instant: next)]
@@ -83,16 +120,18 @@ import XCTest
             let after = StackTime.digits(start.addingTimeInterval(60))
             return before.indices.filter { before[$0] != after[$0] }
         }
-        XCTAssertEqual(changedSlots(after: 0), [3])  // 15:41 to 15:42
-        XCTAssertEqual(changedSlots(after: 8), [2, 3])  // 15:49 to 15:50
-        XCTAssertEqual(changedSlots(after: 18), [1, 2, 3])  // 15:59 to 16:00
+        XCTAssertEqual(changedSlots(after: 0), [3])  // 03:41 to 03:42
+        XCTAssertEqual(changedSlots(after: 8), [2, 3])  // 03:49 to 03:50
+        XCTAssertEqual(changedSlots(after: 18), [1, 2, 3])  // 03:59 to 04:00
     }
 
-    func testStackUsesHouseTimeAndDefaultsTo24Hours() throws {
-        let date = try XCTUnwrap(
-            PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 13, minute: 7)))
-        XCTAssertEqual(StackTime.digits(date), [1, 3, 0, 7])
-        XCTAssertEqual(StackTime.digits(date, twelve: true), [0, 1, 0, 7])
+    func testStackUsesTwelveHourHouseTime() throws {
+        for (hour, digits) in [(0, [1, 2]), (12, [1, 2]), (13, [0, 1]), (23, [1, 1])] {
+            let date = try XCTUnwrap(
+                PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: hour, minute: 7))
+            )
+            XCTAssertEqual(StackTime.digits(date), digits + [0, 7])
+        }
     }
 
     func testRoomIdentityAndMasterExclusion() throws {

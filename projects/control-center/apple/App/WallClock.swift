@@ -3,7 +3,6 @@ import SwiftUI
 struct WallClock: View {
     let store: any HomeDataSource
     let close: () -> Void
-    @AppStorage("wall.twelveHour") private var twelve = false
     @State private var browse: Int?
     @State private var preview: Int?
     static func minute(_ date: Date) -> Int {
@@ -32,18 +31,16 @@ struct WallClock: View {
                 ZStack {
                     WallHills(date: date, weather: w, expanded: true)
                     Button(action: close) {
-                        StackTime(date: date, twelve: twelve, expanded: true, rolling: minute == nil)
+                        StackTime(date: date, expanded: true, rolling: minute == nil)
                             .frame(width: geo.size.width * 0.89, height: h * 0.33)
                     }.position(x: geo.size.width / 2, y: h * 0.29)
                     VStack {
                         HStack {
-                            Button(twelve ? "12h" : "24h") { twelve.toggle() }
-                                .frame(width: 64, height: 44).background(.white.opacity(0.14), in: Capsule())
-                                .accessibilityLabel(twelve ? "Use 24-hour time" : "Use 12-hour time")
-                            Spacer()
+                            Spacer().frame(width: 44)
+                            Spacer(minLength: 0)
                             Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
                             if store.status(for: .weather) == .live, let temperature { Text("·  \(temperature)°") }
-                            Spacer()
+                            Spacer(minLength: 0)
                             Button(action: close) {
                                 Image(systemName: "xmark").frame(width: 44, height: 44).background(
                                     .white.opacity(0.14), in: Circle())
@@ -94,7 +91,7 @@ struct WallClock: View {
                 ) { browse = $0 }
             )
             .accessibilityElement().accessibilityLabel("Explore time of day")
-            .accessibilityValue(String(format: "%02d:%02d", position / 60, position % 60))
+            .accessibilityValue(Text(Self.sample(position, on: store.now), style: .time))
             .accessibilityAdjustableAction { d in browse = min(1439, max(0, position + (d == .increment ? 15 : -15))) }
         }.frame(height: 54)
     }

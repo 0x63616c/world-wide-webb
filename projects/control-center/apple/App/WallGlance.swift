@@ -5,7 +5,6 @@ struct WallGlance: View {
     @Binding var light: Bool
     let openClock: () -> Void
     @Environment(WallFeedback.self) private var feedback
-    @AppStorage("wall.twelveHour") private var twelve = false
     @State private var dayOffset = 0
     @State private var hour: Int?
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -49,7 +48,7 @@ struct WallGlance: View {
         Button {
             openClock()
         } label: {
-            StackTime(date: date, twelve: twelve, compact: compact)
+            StackTime(date: date)
                 .opacity(feedback.reading == nil ? 1 : 0)
                 .overlay {
                     if let reading = feedback.reading {
@@ -245,20 +244,18 @@ struct WallGlance: View {
 
 struct StackTime: View {
     let date: Date
-    var twelve = false
-    var compact = false
     var expanded = false
     var rolling = true
     @Environment(\.accessibilityReduceMotion) private var reduce
-    static func digits(_ date: Date, twelve: Bool = false) -> [Int] {
+    static func digits(_ date: Date) -> [Int] {
         let calendar = PanelTimeZone.calendar
         let hour = calendar.component(.hour, from: date)
         let minute = calendar.component(.minute, from: date)
-        let h = twelve ? (hour + 11) % 12 + 1 : hour
+        let h = (hour + 11) % 12 + 1
         return [h / 10, h % 10, minute / 10, minute % 10]
     }
     var body: some View {
-        let digits = Self.digits(date, twelve: twelve)
+        let digits = Self.digits(date)
         GeometryReader { geo in
             let scale = min(geo.size.width / (expanded ? 790 : 490), geo.size.height / (expanded ? 190 : 490))
             ZStack {
@@ -291,15 +288,6 @@ struct StackTime: View {
                     }
                 }
             }.frame(width: geo.size.width, height: geo.size.height)
-        }
-        .padding(.bottom, compact && twelve ? 14 : 0)
-        .overlay(alignment: .bottomTrailing) {
-            if twelve {
-                Text(PanelTimeZone.calendar.component(.hour, from: date) < 12 ? "AM" : "PM").font(
-                    .system(size: expanded ? 16 : 10, weight: .bold)
-                ).padding(.trailing, compact ? 0 : 12).padding(.bottom, compact ? 4 : 7).frame(
-                    maxWidth: compact ? .infinity : nil)
-            }
         }
         .accessibilityLabel(Text(date, style: .time))
     }
