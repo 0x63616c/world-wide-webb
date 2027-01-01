@@ -66,8 +66,8 @@ struct WallRoom {
 
 struct WallLightPanel: View {
     let store: any HomeDataSource
-    @Binding var room: Accessory
-    @State var tab: LightTab
+    @State private var room: Accessory = .lamps
+    @State private var tab: LightTab = .lamps
     let close: () -> Void
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -88,18 +88,23 @@ struct WallLightPanel: View {
                         .primary.opacity(0.09), in: Circle())
                 }.accessibilityLabel("Close lights")
             }
-            HStack(spacing: 0) {
-                ForEach([Accessory.bedroom, .livingRoom]) { target in
-                    segment(target.name, room == target, group: "room") {
-                        room = target
-                    }
-                }
-            }.padding(4).background(.primary.opacity(0.09), in: .rect(cornerRadius: 19))
             if store.status(for: .lights) == .live {
-                roomControls
+                if tab != .lamps {
+                    HStack(spacing: 0) {
+                        ForEach([Accessory.lamps, .bedroom, .livingRoom]) { target in
+                            segment(target == .lamps ? "All" : target.name, room == target, group: "room") {
+                                room = target
+                            }
+                        }
+                    }.padding(4).background(.primary.opacity(0.09), in: .rect(cornerRadius: 19))
+                    roomControls
+                }
                 HStack(spacing: 0) {
                     ForEach(LightTab.allCases, id: \.self) { option in
-                        segment(option.rawValue, option == tab, group: "tab") { tab = option }
+                        segment(option.rawValue, option == tab, group: "tab") {
+                            tab = option
+                            if option == .lamps { room = .lamps }
+                        }
                     }
                 }
                 Group {
@@ -119,18 +124,12 @@ struct WallLightPanel: View {
         }.font(.system(size: 18, weight: .medium))
             .lineLimit(1).minimumScaleFactor(0.74)
             .padding(20)
-            .frame(maxWidth: 464)
+            .frame(maxWidth: tab == .lamps ? 920 : 520)
             .background(.primary.opacity(0.065), in: .rect(cornerRadius: 32)).background(
                 paper, in: .rect(cornerRadius: 32)
             )
             .overlay(RoundedRectangle(cornerRadius: 32).strokeBorder(.primary.opacity(0.13)))
             .modifier(FitPanel())
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, close)
-            .onKeyPress(.escape) {
-                close()
-                return .handled
-            }
     }
 
     private func segment(_ title: String, _ active: Bool, group: String, action: @escaping () -> Void) -> some View {
@@ -166,47 +165,57 @@ struct WallLightPanel: View {
         }.frame(height: 55).disabled(!state.available)
     }
 
+    private static let silhouettes = [
+        "12 7 m 42 7 l 51 30 l 3 30 l h 24 32 m 30 32 l 30 46 l 43 46 l 43 50 l 11 50 l 11 46 l 24 46 l h",
+        "10 7 m 44 7 l 44 26 l 10 26 l h 25 28 m 29 28 l 29 34 l 45 44 34 50 q 20 50 l 9 44 25 34 q h",
+        "27 2 m 45 2 45 20 q 45 49 l 9 49 l 9 20 l 9 2 27 2 q h 27 6 m 13 6 13 20 q 13 45 l 41 45 l 41 20 l 41 6 27 6 q h 20 22 m 31 11 l 33 13 l 22 24 l h 20 30 m 34 16 l 36 18 l 22 32 l h",
+        "27 5 m 55 5 55 46 27 46 c -1 46 -1 5 27 5 c h 14 47 m 40 47 l 40 51 l 14 51 l h",
+        "13 16 m 13 4 27 4 q 41 4 41 16 q 41 43 l 41 48 35 48 q 19 48 l 13 48 13 43 q h 16 20 m 38 20 l 38 18 l 16 18 l h 16 26 m 38 26 l 38 24 l 16 24 l h 16 32 m 38 32 l 38 30 l 16 30 l h 16 38 m 38 38 l 38 36 l 16 36 l h",
+        "7 4 m 34 4 l 40 19 l 1 19 l h 19 21 m 22 21 l 22 46 l 35 46 l 35 50 l 7 50 l 7 46 l 19 46 l h 30 21 m 32 21 l 32 28 l 30 28 l h",
+        "5 47 m 26 47 l 26 51 l 5 51 l h 15 47 m 5 23 l 30 5 l 34 9 l 11 25 l 20 47 l h 25 18 m 41 0 48 19 q 50 25 l 23 25 l h",
+        "25 1 m 29 1 l 29 14 l 47 14 51 34 q 3 34 l 7 14 25 14 q h 17 37 m 37 37 l 37 51 17 51 17 37 c h",
+    ]
+    private func silhouette(_ i: Int) -> some View {
+        Canvas { ctx, size in
+            guard let path = Path(Self.silhouettes[i]) else { return }
+            ctx.scaleBy(x: size.width / 54, y: size.height / 54)
+            ctx.fill(path, with: .foreground, style: FillStyle(eoFill: true))
+        }.aspectRatio(1, contentMode: .fit)
+    }
     private var lamps: some View {
-        VStack(spacing: 0) {
-            ForEach(state.members, id: \.self) { i in
-                let id = LampState.ids[i]
-                let available = store.lamps.readings[id]?.available == true
-                let on = store.lamps.on[i]
-                Button {
-                    store.send(.lamp(id, !on))
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "lamp.table.fill").frame(width: 28)
-                        Text(LampState.names[i])
-                        Spacer()
-                        if available {
-                            Capsule().fill(.primary.opacity(on ? 1 : 0.14))
-                                .frame(width: 52, height: 31)
-                                .overlay(alignment: on ? .trailing : .leading) {
-                                    Circle().fill(on ? paper : Color.primary).frame(width: 24, height: 24).padding(3.5)
-                                }.animation(motion, value: on)
-                        } else {
-                            Text("Offline").foregroundStyle(.secondary)
-                        }
-                    }.padding(.horizontal, 7).frame(height: 56)
-                }.disabled(!available).accessibilityValue(!available ? "Offline" : on ? "On" : "Off")
-                if i != state.members.last { Divider().padding(.leading, 46) }
+        ViewThatFits(in: .horizontal) {
+            grid(4).frame(minWidth: 560)
+            grid(2)
+        }
+    }
+    private func grid(_ columns: Int) -> some View {
+        VStack(spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
+                ForEach(LampState.ids.indices, id: \.self) { i in
+                    let id = LampState.ids[i]
+                    let available = store.lamps.readings[id]?.available == true
+                    let on = store.lamps.on[i] && available
+                    Button {
+                        store.send(.lamp(id, !on))
+                    } label: {
+                        VStack(spacing: columns == 4 ? 10 : 5) {
+                            silhouette(i)
+                                .frame(height: columns == 4 ? 52 : 30)
+                            Text(LampState.names[i])
+                            Text(!available ? "Offline" : on ? "On" : "Off").opacity(0.72).font(.system(size: 16))
+                        }.frame(maxWidth: .infinity).frame(height: columns == 4 ? 161 : 103)
+                            .foregroundStyle(on ? paper : Color.primary)
+                            .background(Color.primary.opacity(on ? 1 : 0.09), in: .rect(cornerRadius: 23))
+                            .animation(motion, value: on)
+                    }.disabled(!available)
+                }
             }
-            if room == .bedroom {
-                Button {
-                    withAnimation(motion) { tab = state.active.contains { $0.color?.xy != nil } ? .color : .white }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("White & color")
-                            Text(state.tone).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "sun.max").font(.title)
-                        Image(systemName: "chevron.right")
-                    }.padding(16).background(.primary.opacity(0.09), in: .rect(cornerRadius: 18))
-                }.padding(.top, 16)
-            }
+            HStack(spacing: 0) {
+                ForEach([("Candle", 2200), ("Warm", 2700), ("Neutral", 4000), ("Daylight", 6500)], id: \.1) {
+                    label, k in
+                    segment(label, state.kelvin == k, group: "white") { store.send(.adjust(.lamps, kelvin: k)) }
+                }
+            }.padding(4).background(.primary.opacity(0.09), in: Capsule())
         }
     }
     private var whites: some View {
@@ -262,18 +271,10 @@ struct WallLightPanel: View {
                 Spacer()
                 Text(hex.uppercased()).foregroundStyle(.secondary)
             }.padding(16).background(.primary.opacity(0.09), in: .rect(cornerRadius: 18))
-            HStack {
-                Text("Hue")
-                Spacer()
-                Text("\(Int(hue))°")
+            PanelRange(label: "Hue", value: Int(hue), range: 0...360, step: 1, unit: "°") { hue = Double($0) }
+            PanelRange(label: "Saturation", value: Int(saturation), range: 0...100, step: 1, unit: "%") {
+                saturation = Double($0)
             }
-            Slider(value: $hue, in: 0...360, step: 1).accessibilityLabel("Hue")
-            HStack {
-                Text("Saturation")
-                Spacer()
-                Text("\(Int(saturation))%")
-            }
-            Slider(value: $saturation, in: 0...100, step: 1).accessibilityLabel("Saturation")
             Button {
                 store.send(.adjust(room, hex: hex))
             } label: {
@@ -313,22 +314,30 @@ private struct PanelRange: View {
                 }
             }
             HStack(spacing: 6) {
-                Slider(
-                    value: Binding(
-                        get: { Double(draft ?? value ?? range.lowerBound) }, set: { draft = Int($0.rounded()) }),
-                    in: Double(range.lowerBound)...Double(range.upperBound), step: Double(step)
-                ) { editing in
-                    if !editing, let draft {
-                        commit(draft)
-                        self.draft = nil
+                GeometryReader { geo in
+                    let base = value ?? (range.lowerBound + range.upperBound) / 2
+                    let fraction =
+                        CGFloat((draft ?? base) - range.lowerBound) / CGFloat(range.upperBound - range.lowerBound)
+                    let width = max(0, geo.size.width - 26)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.primary.opacity(0.14)).frame(height: 6)
+                        Capsule().frame(width: width * fraction + 13, height: 6)
+                        Capsule().frame(width: 26, height: 20).offset(x: width * fraction)
+                    }.frame(maxHeight: .infinity)
+                        .modifier(
+                            WallDrag(
+                                label: label, value: base, range: range, step: step, length: width, showMeter: false,
+                                preview: $draft, commit: commit))
+                }.frame(height: 42)
+                    .accessibilityElement()
+                    .accessibilityLabel(label)
+                    .accessibilityValue(display)
+                    .accessibilityAdjustableAction { direction in
+                        let n =
+                            (value ?? (range.lowerBound + range.upperBound) / 2)
+                            + (direction == .increment ? step : -step)
+                        commit(min(range.upperBound, max(range.lowerBound, n)))
                     }
-                }
-                .accessibilityLabel(label)
-                .accessibilityValue(display)
-                .accessibilityAdjustableAction { direction in
-                    let n = (value ?? range.lowerBound) + (direction == .increment ? step : -step)
-                    commit(min(range.upperBound, max(range.lowerBound, n)))
-                }
                 if compact { Text(display).frame(width: 50, alignment: .trailing) }
             }
         }

@@ -3,17 +3,19 @@ import SwiftUI
 
 struct WallLighting: View {
     let store: any HomeDataSource
-    @Binding var room: Accessory
-    @Binding var panel: LightTab?
+    @Binding var panel: WallPanel?
+    @State private var memory: LightMemory?
+    @GestureState private var audition: Int?
+    @Namespace private var sceneHighlight
     @State private var pulse = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
     private var paper: Color { Color(uiColor: .systemBackground) }
     private var lamps: LampState { store.lamps }
     private var live: Bool { store.status(for: .lights) == .live }
-    private var state: WallRoom { WallRoom(lamps: lamps, room: room) }
+    private var state: WallRoom { WallRoom(lamps: lamps, room: .lamps) }
     private var ready: Bool { live && lamps.readings.values.contains { $0.available == true } }
     private var lit: Bool { lamps.anyOn || lamps.ceiling || lamps.cabinet }
-    private var kelvin: Int? { state.kelvin }
+    private var selection: Int? { audition ?? Self.scenes.indices.first(where: matches) }
 
     var body: some View {
         GeometryReader { geo in
@@ -23,21 +25,32 @@ struct WallLighting: View {
                 moods.padding(6).wallTile(h * 0.10).disabled(!ready)
                 if ready {
                     VStack(spacing: 6) {
-                        HStack(spacing: 0) {
+                        if !lit, let memory, memory.canResume(lamps), audition == nil {
                             Button {
-                                panel = .lamps
+                                for command in memory.commands { store.send(command) }
+                                self.memory = nil
+                                pulse += 1
                             } label: {
-                                roomInfo
+                                VStack(spacing: 8) {
+                                    Image(systemName: "arrow.counterclockwise").font(.title)
+                                    Text(memory.title).font(.title2.weight(.semibold))
+                                    Text(memory.detail).font(.body).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
-                            TemperatureDial(value: kelvin) { store.send(.adjust(room, kelvin: $0)) }.disabled(
-                                !state.available)
-                        }.background { Color.clear.contentShape(.rect).onTapGesture { panel = .lamps } }
+                        } else {
+                            TemperatureDial(
+                                state: state, previewScene: audition.map { Self.scenes[$0].0 },
+                                sceneKelvin: audition.flatMap { Self.scenes[$0].2 }
+                            ) {
+                                store.send(.adjust(.lamps, kelvin: $0))
+                            }.disabled(!state.available || audition != nil)
+                        }
                         Button {
-                            panel = state.active.contains { $0.color?.xy != nil } ? .color : .white
+                            panel = .lamps
                         } label: {
                             HStack {
                                 Image(systemName: "slider.horizontal.3")
-                                Text("White & color")
+                                Text("Individual lamps")
                                 Spacer()
                                 Image(systemName: "chevron.right")
                             }
@@ -69,7 +82,7 @@ struct WallLighting: View {
             }.frame(width: 144)
             WallLevel(
                 label: "Lamp brightness",
-                value: live ? (ready ? WallRoom(lamps: lamps, room: .lamps).level : lamps.brightness) : nil,
+                value: audition.map { Self.scenes[$0].1 } ?? (live ? (ready ? state.level : lamps.brightness) : nil),
                 symbol: "sun.max"
             ) { value in
                 if ready { store.send(.adjust(.lamps, pct: value)) } else { store.send(.brightness(value)) }
@@ -86,7 +99,7 @@ struct WallLighting: View {
     private func key(_ group: Accessory, _ name: String, _ icon: String) -> some View {
         let on = lamps.isOn(group)
         return Button {
-            if group == .bedroom || group == .livingRoom { room = group }
+            memory = nil
             store.send(.toggle(group))
         } label: {
             VStack(spacing: 4) {
@@ -123,49 +136,64 @@ struct WallLighting: View {
     private static let scenes: [(String, Int, Int?)] = [
         ("Read", 85, 3900), ("Relax", 65, 2700), ("Movie", 28, nil), ("Night", 10, 2200),
     ]
-    private var moods: some View {
-        HStack(spacing: 0) {
-            ForEach(Self.scenes, id: \.0) { scene in
-                let selected =
-                    lamps.readings.count == LampState.ids.count
-                    && lamps.readings.values.allSatisfy {
-                        $0.on && $0.brightness == scene.1
-                            && (scene.2 == nil
-                                ? WallRoom.matches($0, hex: "#856bef") : $0.color?.kelvin == scene.2.map(Double.init))
-                    }
-                Button {
-                    pulse += 1
-                    store.send(.adjust(.lamps, pct: scene.1, kelvin: scene.2, hex: scene.2 == nil ? "#856bef" : nil))
-                } label: {
-                    Text(scene.0).font(.system(size: 18)).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(selected ? paper : Color.primary)
-                        .background(selected ? Color.primary : .clear, in: .rect(cornerRadius: 18))
-                }
+    private func matches(_ i: Int) -> Bool {
+        let scene = Self.scenes[i]
+        return lamps.on.allSatisfy { $0 } && lamps.readings.count == LampState.ids.count
+            && lamps.readings.values.allSatisfy {
+                $0.on && $0.brightness == scene.1
+                    && (scene.2 == nil
+                        ? WallRoom.matches($0, hex: "#856bef") : $0.color?.kelvin == scene.2.map(Double.init))
             }
+    }
+    private func apply(_ i: Int) {
+        let scene = Self.scenes[i]
+        pulse += 1
+        memory = nil
+        store.send(.adjust(.lamps, pct: scene.1, kelvin: scene.2, hex: scene.2 == nil ? "#856bef" : nil))
+    }
+    private var moods: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                ForEach(Self.scenes.indices, id: \.self) { i in
+                    Text(Self.scenes[i].0).font(.system(size: 18)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(selection == i ? paper : Color.primary)
+                        .background {
+                            if selection == i {
+                                RoundedRectangle(cornerRadius: 18).fill(Color.primary).matchedGeometryEffect(
+                                    id: "scene", in: sceneHighlight)
+                            }
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { apply(i) }
+                }
+            }.animation(reduce ? nil : .spring(duration: 0.34), value: selection)
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0).updating($audition) { drag, state, _ in
+                        state = Self.sceneIndex(drag.location.x, geo.size.width)
+                    }.onChanged { drag in
+                        if sceneStart == nil { sceneStart = drag.time }
+                    }.onEnded { drag in
+                        defer { sceneStart = nil }
+                        let i = Self.sceneIndex(drag.location.x, geo.size.width)
+                        guard i == Self.sceneIndex(drag.startLocation.x, geo.size.width),
+                            abs(drag.translation.width) < 10, abs(drag.translation.height) < 10,
+                            drag.time.timeIntervalSince(sceneStart ?? .distantPast) < 0.3
+                        else { return }
+                        apply(i)
+                    }
+                )
+                .onChange(of: audition != nil) { _, active in if !active { sceneStart = nil } }
         }.opacity(ready ? 1 : 0.4)
     }
-    private var roomInfo: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Text(room.name)
-                Image(systemName: "chevron.down").font(.system(size: 14))
-            }
-            .font(.system(size: 22))
-            Text("●  " + state.summary).font(.system(size: 17)).foregroundStyle(.secondary)
-            Spacer()
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                if let kelvin {
-                    Text(String(kelvin)).tracking(-2)
-                    Text("K").font(.system(size: 21))
-                } else {
-                    Text(state.tone)
-                }
-            }.font(.system(size: 46)).padding(.bottom, 18)
-        }.padding(.leading, 4).padding(.top, 2).padding(.trailing, 10).frame(width: 138, alignment: .leading)
+    @State private var sceneStart: Date?
+    private static func sceneIndex(_ x: CGFloat, _ width: CGFloat) -> Int {
+        max(0, min(scenes.count - 1, Int(x * CGFloat(scenes.count) / max(1, width))))
     }
     private var power: some View {
         Button {
             pulse += 1
+            memory = lit ? LightMemory(lamps, scene: selection.map { Self.scenes[$0].0 }) : nil
             store.send(.setAllLights(!lit))
         } label: {
             HStack {
@@ -258,66 +286,107 @@ nonisolated private struct WallEye: View, Animatable {
     }
 }
 
-private struct DialTrack: Shape {
-    func path(in rect: CGRect) -> Path {
-        var arc = Path()
-        arc.addArc(
-            center: .init(x: rect.maxX - 6, y: rect.maxY - 6), radius: max(1, min(rect.width, rect.height) - 23),
-            startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        return arc.strokedPath(StrokeStyle(lineWidth: 54, lineCap: .round))
+// Only restore the outputs that were on. The existing toggle action preserves
+// each lamp's stored tone and level, including different colors in one room.
+struct LightMemory {
+    let ids: [String]
+    let ceiling: Bool
+    let counter: Bool
+    let title: String
+    let detail: String
+    init?(_ lamps: LampState, scene: String? = nil) {
+        let active = LampState.ids.indices.filter { lamps.on[$0] }.map { LampState.ids[$0] }
+        guard active.allSatisfy({ lamps.readings[$0]?.available == true }) else { return nil }
+        ids = active
+        ceiling = lamps.ceiling
+        counter = lamps.cabinet
+        let count = active.count + (ceiling ? 1 : 0) + (counter ? 1 : 0)
+        guard count > 0 else { return nil }
+        title = scene.map { "Restore " + $0 } ?? "Restore lights"
+        let levels = active.compactMap { lamps.readings[$0]?.brightness }
+        let summary = count == 1 ? "1 light" : "\(count) lights"
+        detail = levels.isEmpty ? summary : summary + " · \(SonosVolumeBalance.average(levels))%"
+    }
+    func canResume(_ lamps: LampState) -> Bool {
+        !lamps.anyOn && !lamps.ceiling && !lamps.cabinet && ids.allSatisfy { lamps.readings[$0]?.available == true }
+    }
+    var commands: [HomeCommand] {
+        var result = ids.map { HomeCommand.lamp($0, true) }
+        if ceiling { result.append(.toggle(.ceiling)) }
+        if counter { result.append(.toggle(.cabinet)) }
+        return result
     }
 }
 
 private struct TemperatureDial: View {
-    let value: Int?
+    let state: WallRoom
+    let previewScene: String?
+    let sceneKelvin: Int?
     let commit: (Int) -> Void
-    @GestureState private var draft: Int?
-    private var current: Int? { draft ?? value }
-    private func read(_ location: CGPoint, _ size: CGSize) -> Int {
-        let angle = atan2(max(0, size.height - 6 - location.y), max(0, size.width - 6 - location.x))
-        return 2000 + Int((angle / (CGFloat.pi / 2) * 45).rounded()) * 100
+    @State private var draft: Int?
+    private var current: Int? { previewScene == nil ? draft ?? state.kelvin : sceneKelvin }
+    private var status: String {
+        guard let k = current else { return previewScene ?? state.tone }
+        return k < 2400 ? "Candle" : k < 3400 ? "Warm" : k < 4700 ? "Neutral" : "Cool"
     }
     var body: some View {
         GeometryReader { geo in
-            Canvas { context, size in
-                let radius = min(size.width, size.height) - 8
-                func point(_ fraction: Double, _ r: CGFloat) -> CGPoint {
-                    CGPoint(
-                        x: size.width - 6 - cos(fraction * Double.pi / 2) * r,
-                        y: size.height - 6 - sin(fraction * Double.pi / 2) * r)
-                }
-                let progress = Double((current ?? 2000) - 2000) / 4500
-                for i in 0...42 {
-                    let f = Double(i) / 42
-                    var tick = Path()
-                    tick.move(to: point(f, radius))
-                    tick.addLine(to: point(f, radius - (i % 7 == 0 ? 23 : 14)))
-                    context.opacity = current != nil && f <= progress ? 1 : 0.4
-                    context.stroke(tick, with: .foreground, lineWidth: i % 7 == 0 ? 2.8 : 1.8)
-                }
-                if current != nil {
-                    context.opacity = 1
-                    let p = point(progress, radius - 9)
-                    let rect = CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)
-                    context.fill(
-                        Path(ellipseIn: rect.insetBy(dx: -4, dy: -4)), with: .color(Color(uiColor: .systemBackground)))
-                    context.stroke(Path(ellipseIn: rect), with: .foreground, lineWidth: 4)
-                }
-            }.overlay(alignment: .bottomTrailing) {
-                if let current {
-                    Text(draft != nil ? "\(current)K" : current < 3300 ? "Warm" : current < 4600 ? "Neutral" : "Cool")
-                        .padding(.bottom, 32).padding(.trailing, 13)
-                }
-            }.contentShape(DialTrack())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .updating($draft) { drag, state, _ in state = read(drag.location, geo.size) }
-                        .onEnded { commit(read($0.location, geo.size)) }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(previewScene == nil ? "Lighting" : "Preview").font(.system(size: 23, weight: .medium))
+                    Text(previewScene ?? state.summary).font(.system(size: 17)).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        if let current {
+                            Text(String(current)).tracking(-2)
+                            Text("K").font(.system(size: 19))
+                        } else {
+                            Text(status)
+                        }
+                    }.font(.system(size: 43)).padding(.top, 14)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                ZStack {
+                    Circle().fill(
+                        LinearGradient(
+                            colors: [.primary.opacity(0.14), .primary.opacity(0.035)], startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                    )
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.17))).shadow(
+                        color: .black.opacity(0.26), radius: 4, y: 3
+                    ).padding(29)
+                    Text(status).font(.system(size: 16)).frame(width: 80)
+                    Canvas { ctx, size in
+                        ctx.translateBy(x: size.width / 2, y: size.height / 2)
+                        ctx.rotate(by: .degrees(-138))
+                        let progress = Double((current ?? 2000) - 2000) / 4500
+                        for i in 0...60 {
+                            let fraction = Double(i) / 60
+                            var tick = ctx
+                            tick.rotate(by: .degrees(fraction * 276))
+                            tick.opacity = current != nil && fraction <= progress ? 1 : 0.32
+                            tick.fill(
+                                Path(
+                                    CGRect(x: -1, y: -68, width: i % 5 == 0 ? 2.6 : 1.7, height: i % 5 == 0 ? 16 : 10)),
+                                with: .foreground)
+                        }
+                        if current != nil {
+                            ctx.rotate(by: .degrees(progress * 276))
+                            let dot = Path(ellipseIn: CGRect(x: -8.5, y: -71, width: 17, height: 17))
+                            ctx.fill(dot, with: .color(Color(uiColor: .systemBackground)))
+                            ctx.stroke(dot, with: .foreground, lineWidth: 4)
+                        }
+                    }
+                }.frame(width: 144, height: 144)
+            }.padding(.horizontal, 4).frame(maxHeight: .infinity)
+                .modifier(
+                    WallDrag(
+                        label: "White", value: state.kelvin ?? 3900, range: 2000...6500, step: 50, eitherAxis: true,
+                        length: geo.size.width, preview: $draft, commit: commit)
                 )
-                .accessibilityElement().accessibilityLabel("White temperature")
-                .accessibilityValue(current.map { "\($0) Kelvin" } ?? "Unset")
-                .accessibilityAdjustableAction {
-                    commit(min(6500, max(2000, (value ?? 3900) + ($0 == .increment ? 100 : -100))))
+                .accessibilityElement().accessibilityLabel("White temperature").accessibilityValue(
+                    current.map { "\($0) Kelvin" } ?? status
+                )
+                .accessibilityAdjustableAction { direction in
+                    commit(min(6500, max(2000, (current ?? 3900) + (direction == .increment ? 100 : -100))))
                 }
         }
     }

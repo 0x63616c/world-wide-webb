@@ -1,12 +1,18 @@
 # World Wide Webb
 
 Native SwiftUI home control for iPad and iPhone/Duo, with a Rust backend, SQLite and OpenTofu.
-The dashboard opens with the 24-hour Stack clock. Tap it to switch between 12 and 24 hours.
-Select a date to see its forecast or drag across today’s temperature curve for hourly readings.
-Tap the room name for individual lamps or White & color to change the tone.
-The master speaker slider preserves the balance of Desk, Bathroom, Bedroom and Kitchen.
-TV stays separate. Room lighting edits preserve individually switched-off lamps unless
-the whole room is off. Read, Relax, Movie and Night activate all eight lamps.
+The dashboard opens with the 24-hour Stack clock. Tap it for the Los Angeles skyline, time format and timeline.
+Drag the timeline to explore today and tap Live to return. Only available forecast hours show temperatures.
+Select a date for its forecast or drag across today’s temperature curve for hourly readings.
+
+Drag from anywhere on a level to adjust it relative to its current value. Release to apply.
+Tap Sonos to expand the mixer. Master volume preserves the balance of Desk, Bathroom,
+Bedroom and Kitchen. TV stays separate.
+
+Individual lamps opens all eight switches, white presets and color controls. The dashboard
+dial adjusts active lamps. A room edit keeps switched-off lamps off unless the whole room is off.
+Hold a scene to preview, or tap Read, Relax, Movie or Night to activate all eight lamps.
+After All lights off, Restore turns the previously lit devices back on using their retained settings.
 
 Start with [CODEBASE_OVERVIEW.md](CODEBASE_OVERVIEW.md) for source locations and
 [the root agent instructions](../../CLAUDE.md) for workflow rules. Migration status is recorded in

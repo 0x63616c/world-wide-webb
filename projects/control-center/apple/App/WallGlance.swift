@@ -3,6 +3,8 @@ import SwiftUI
 struct WallGlance: View {
     let store: any HomeDataSource
     @Binding var light: Bool
+    let openClock: () -> Void
+    @Environment(WallFeedback.self) private var feedback
     @AppStorage("wall.twelveHour") private var twelve = false
     @State private var dayOffset = 0
     @State private var hour: Int?
@@ -45,14 +47,21 @@ struct WallGlance: View {
 
     private func clock(_ date: Date, compact: Bool) -> some View {
         Button {
-            twelve.toggle()
+            openClock()
         } label: {
             StackTime(date: date, twelve: twelve, compact: compact)
+                .opacity(feedback.reading == nil ? 1 : 0)
+                .overlay {
+                    if let reading = feedback.reading {
+                        WallMeter(reading: reading).transition(.scale(scale: 0.93).combined(with: .opacity))
+                    }
+                }
+                .animation(reduce ? nil : .easeOut(duration: 0.18), value: feedback.reading != nil)
                 .foregroundStyle(paper)
                 .background(Color.primary, in: .rect(cornerRadius: compact ? 18 : 32))
         }
         .accessibilityIdentifier("stack-clock")
-        .accessibilityHint(twelve ? "Use 24-hour time" : "Use 12-hour time")
+        .accessibilityHint("Expand clock")
     }
 
     private func dates(_ date: Date, compact: Bool) -> some View {
@@ -119,7 +128,7 @@ struct WallGlance: View {
                             } else {
                                 Text(w.condition)
                             }
-                            Text("\(sample?.temperature ?? w.temperature)°").font(.system(size: 70)).tracking(-4)
+                            Text("\(sample?.temperature ?? w.temperature)°").font(.system(size: 55)).tracking(-4)
                         }
                         Spacer()
                         VStack(alignment: .trailing) {
@@ -127,14 +136,17 @@ struct WallGlance: View {
                             Text("L \(w.low)°")
                         }.foregroundStyle(.secondary)
                     }.padding(.horizontal, 4).padding(.top, 2)
-                    trend(w.hours.map(\.temperature))
+                    Spacer(minLength: 0)
+                    trend(w.hours.map(\.temperature)).frame(height: 39)
                     HStack(spacing: 8) {
                         solar(w.sunrise, "sunrise")
                         Divider().frame(height: 23)
                         solar(w.sunset, "sunset")
                     }.font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 40).background(
                         .primary.opacity(0.13), in: .rect(cornerRadius: 15))
-                }.padding(10)
+                }.padding(10).foregroundStyle(.white)
+                    .background { WallHills(date: sample?.instant ?? store.now, weather: w, expanded: false) }
+                    .clipShape(.rect(cornerRadius: 25))
             }
         } else {
             Text("Weather unavailable")
@@ -195,7 +207,7 @@ struct WallGlance: View {
                         let x = min(size.width - 5, max(5, point.x))
                         let y = min(size.height - 5, max(5, point.y))
                         let dot = Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8))
-                        context.stroke(dot, with: .color(paper), lineWidth: 4)
+                        context.stroke(dot, with: .color(.black), lineWidth: 4)
                         context.fill(dot, with: .foreground)
                     }
                     if i == 0 {
@@ -235,6 +247,9 @@ struct StackTime: View {
     let date: Date
     var twelve = false
     var compact = false
+    var expanded = false
+    var rolling = true
+    @Environment(\.accessibilityReduceMotion) private var reduce
     static func digits(_ date: Date, twelve: Bool = false) -> [Int] {
         let calendar = PanelTimeZone.calendar
         let hour = calendar.component(.hour, from: date)
@@ -244,31 +259,47 @@ struct StackTime: View {
     }
     var body: some View {
         let digits = Self.digits(date, twelve: twelve)
-        Canvas { context, size in
-            context.translateBy(x: size.width / 2, y: size.height / 2)
-            let scale = min(size.width, size.height) / 490
-            context.scaleBy(x: scale, y: scale)
-            for row in [0, 2] {
-                let a = digits[row]
-                let b = digits[row + 1]
-                let w: CGFloat = a == 1 ? 79 : 105
-                let span: CGFloat = (a == 1 || b == 1 ? 293 : 337) * 0.93
-                var pair = context
-                pair.translateBy(x: -span / 2 + 1, y: row == 0 ? -181 : 14)
-                pair.scaleBy(x: span / (w + 33 + (b == 1 ? 79 : 105)), y: 1.02)
-                for d in [a, b] {
-                    pair.stroke(
-                        Self.paths[d], with: .foreground,
-                        style: StrokeStyle(lineWidth: 36, lineCap: .round, lineJoin: .round))
-                    pair.translateBy(x: w + 33, y: 0)
+        GeometryReader { geo in
+            let scale = min(geo.size.width / (expanded ? 790 : 490), geo.size.height / (expanded ? 190 : 490))
+            ZStack {
+                ForEach(0..<4, id: \.self) { index in
+                    let left = index / 2 * 2
+                    let a = digits[left]
+                    let b = digits[left + 1]
+                    let w: CGFloat = a == 1 ? 79 : 105
+                    let span: CGFloat = (a == 1 || b == 1 ? 293 : 337) * (expanded ? 1 : 0.93)
+                    let stretch = span / (w + 33 + (b == 1 ? 79 : 105))
+                    let x =
+                        (expanded ? (left == 0 ? -218.0 : 218.0) : 0) - span / 2
+                        + (index % 2 == 1 ? (w + 33) * stretch : 0)
+                    let y: CGFloat = expanded ? 0 : (left == 0 ? -97 : 97)
+                    ZStack {
+                        Canvas { ctx, _ in
+                            ctx.scaleBy(x: scale * stretch, y: scale)
+                            ctx.translateBy(x: 16, y: 10)
+                            ctx.stroke(
+                                Self.paths[digits[index]], with: .foreground,
+                                style: StrokeStyle(lineWidth: 36, lineCap: .round, lineJoin: .round))
+                        }.id(digits[index])
+                            .transition(.asymmetric(insertion: .move(edge: .bottom), removal: .move(edge: .top)))
+                    }.frame(width: 144 * stretch * scale, height: 184 * scale).clipped()
+                        .offset(x: (x + 56 * stretch) * scale, y: y * scale)
+                        .animation(
+                            rolling && !reduce ? .smooth(duration: 0.48).delay(Double(3 - index) * 0.042) : nil,
+                            value: digits)
                 }
-            }
+                if expanded {
+                    ForEach([-1, 1], id: \.self) { i in
+                        Circle().frame(width: 28 * scale, height: 28 * scale).offset(y: CGFloat(i) * 42 * scale)
+                    }
+                }
+            }.frame(width: geo.size.width, height: geo.size.height)
         }
         .padding(.bottom, compact && twelve ? 14 : 0)
         .overlay(alignment: .bottomTrailing) {
             if twelve {
                 Text(PanelTimeZone.calendar.component(.hour, from: date) < 12 ? "AM" : "PM").font(
-                    .system(size: 10, weight: .bold)
+                    .system(size: expanded ? 16 : 10, weight: .bold)
                 ).padding(.trailing, compact ? 0 : 12).padding(.bottom, compact ? 4 : 7).frame(
                     maxWidth: compact ? .infinity : nil)
             }
