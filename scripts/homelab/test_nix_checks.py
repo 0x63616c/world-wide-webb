@@ -10,11 +10,11 @@ from check_nix import service_only
 
 class NixScopeTests(unittest.TestCase):
     def test_service_only_builds_hosts_while_shared_inputs_keep_full_checks(self):
-        self.assertTrue(service_only(["projects/homelab/services/beszel/config.yml"]))
+        self.assertTrue(service_only(["projects/homelab/services/hindsight/compose.yaml"]))
         for paths in [
             [],
             ["projects/homelab/modules/operations.nix"],
-            ["projects/homelab/services/beszel/config.yml", "projects/homelab/flake.lock"],
+            ["projects/homelab/services/hindsight/compose.yaml", "projects/homelab/flake.lock"],
             ["projects/homelab/cli/src/lib.rs"],
         ]:
             self.assertFalse(service_only(paths))

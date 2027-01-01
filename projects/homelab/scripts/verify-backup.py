@@ -8,6 +8,7 @@ import re
 import tarfile
 from pathlib import Path, PurePosixPath
 
+# Retired services stay listed: kept backup sets that contain them must still verify.
 PAYLOADS = {
     "golink": {"golink-data.tar.gz"},
     "control-center": {"control-center.sqlite", "control-center-media.tar.gz"},

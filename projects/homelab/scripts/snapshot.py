@@ -22,11 +22,9 @@ SOCKETS = {
     "ha": "unix:///var/lib/_containers/.colima-ha/ha/docker.sock",
 }
 NAMES = {
-    "golink": ("services", ["golink"]),
     "control-center": ("services", ["www-control-center-www-1"]),
     "bambuddy": ("services", ["bambuddy", "bambu-studio-api", "bambuddy-tailscale"]),
     "hindsight": ("services", ["hindsight"]),
-    "beszel": ("services", ["beszel-beszel-1"]),
     "cloudflared": ("services", ["www-tunnel-cloudflared-1"]),
     "penpot": (
         "services",
@@ -41,7 +39,6 @@ NAMES = {
         ],
     ),
     "home-assistant": ("ha", ["www-home-assistant-home-assistant-1"]),
-    "tapes": ("services", ["tapes"]),
 }
 
 
@@ -72,7 +69,6 @@ def healthy(runtime, name):
         state = running_state(runtime, name)
         health = state.get("Health") or {}
         has_no_healthcheck = name in (
-            "golink",
             "bambuddy-tailscale",
             "www-tunnel-cloudflared-1",
             "penpot-penpot-frontend-1",
@@ -296,18 +292,6 @@ def snapshot(destination, services, weekly_exports=False, control_center_online=
             )
             with stopped("services", "penpot-penpot-valkey-1", destination, timings):
                 container_files(destination / "penpot-valkey.tar.gz", "services", "penpot-penpot-valkey-1", "/data")
-    if "golink" in services:
-        # Stop the sole writer: links database and tsnet identity are one recovery unit.
-        with stopped("services", "golink", destination, timings):
-            container_files(destination / "golink-data.tar.gz", "services", "golink", "/home/nonroot")
-    if "tapes" in services:
-        # Progress SQLite only; the NFS library is the NAS's own data.
-        with stopped("services", "tapes", destination, timings):
-            container_files(destination / "tapes-data.tar.gz", "services", "tapes", "/app/data")
-    if "beszel" in services:
-        # PocketBase databases and the hub SSH identity form one recovery unit.
-        with stopped("services", "beszel-beszel-1", destination, timings):
-            container_files(destination / "beszel-data.tar.gz", "services", "beszel-beszel-1", "/beszel_data")
     if "home-assistant" in services:
         name = "www-home-assistant-home-assistant-1"
         with stopped("ha", name, destination, timings):

@@ -65,8 +65,8 @@ in
             }) wwwNames
           )
         ))
-        # Private GHCR images: Control Center and Tapes.
-        (lib.mkIf (selected "control-center" || selected "tapes") {
+        # Private GHCR image.
+        (lib.mkIf (selected "control-center") {
           "registry/config.json" = containerSecret "services/registry/docker-config";
         })
         (lib.mkIf (selected "hindsight") {
@@ -77,12 +77,6 @@ in
         })
         (lib.mkIf (selected "penpot") {
           penpot-env = containerSecret "services/penpot/environment";
-        })
-        (lib.mkIf (selected "golink") {
-          golink-env = containerSecret "services/golink/environment";
-        })
-        (lib.mkIf (selected "beszel") {
-          beszel-env = containerSecret "services/beszel/environment";
         })
         (lib.mkIf (selected "bambuddy") {
           bambuddy-environment = containerSecret "services/bambuddy/environment";

@@ -79,7 +79,6 @@ let
         ./modules/backups.nix
         ./modules/health.nix
         ./modules/host-status.nix
-        ./modules/monitoring.nix
         (./hosts + "/${name}.nix")
       ];
     };
@@ -93,7 +92,6 @@ in
     homelab = import ./packages/client.nix { inherit pkgs; };
     homelab-host-ops = import ./packages/host.nix { inherit pkgs; };
     homelab-runner = import ./packages/runner.nix { inherit pkgs; };
-    beszel-agent = import ./packages/beszel-agent.nix { inherit pkgs; };
     rex = import ./packages/rex.nix { inherit pkgs; };
     claude-code = import ./packages/claude-code.nix { inherit pkgs; };
     mise = import ./packages/mise.nix { inherit pkgs; };
@@ -159,12 +157,10 @@ in
         base = self.darwinConfigurations.homelab-mac-mini;
         inputsFor = host: builtins.fromJSON host.config.environment.etc."homelab/deployment.json".text;
         original = inputsFor base;
-        monitor = inputsFor (
+        unrelated = inputsFor (
           base.extendModules {
             modules = [
-              ({ lib, ... }: {
-                homelab.monitoring.agent.listenAddress = lib.mkForce "100.100.100.100";
-              })
+              { environment.etc."homelab/unrelated".text = "fixture"; }
             ];
           }
         );
@@ -178,102 +174,15 @@ in
           }
         );
       in
-      assert original.inputs == monitor.inputs;
+      assert original.inputs == unrelated.inputs;
       assert
         original.inputs.services.control-center.configuration
         != worker.inputs.services.control-center.configuration;
       assert original.inputs.services.hindsight == worker.inputs.services.hindsight;
       pkgs.runCommand "homelab-deployment-inputs-check" { } ''touch "$out"'';
-    beszel-agent = self.packages.${system}.beszel-agent;
     rex = self.packages.${system}.rex;
     claude-code = self.packages.${system}.claude-code;
     mise = self.packages.${system}.mise;
-    beszel-agent-settings =
-      let
-        options = self.darwinConfigurations.homelab-macbook.options.homelab.monitoring.agent;
-        address = options.listenAddress.type;
-        key = options.publicKey.type;
-        fixtures =
-          map
-            (
-              name:
-              (self.darwinConfigurations.${name}.extendModules {
-                modules = [
-                  ({ lib, ... }: {
-                    homelab.monitoring.agent = {
-                      enable = lib.mkForce true;
-                      listenAddress = lib.mkForce "100.100.100.100";
-                      publicKey = lib.mkForce "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-                    };
-                  })
-                ];
-              }).config
-            )
-            [
-              "homelab-macbook"
-              "homelab-mac-mini"
-            ];
-        valid =
-          cfg:
-          let
-            daemon = cfg.launchd.daemons.homelab-beszel-agent;
-            service = daemon.serviceConfig;
-            env = service.EnvironmentVariables;
-          in
-          service.UserName == "_monitor"
-          && service.GroupName == "_monitor"
-          && cfg.users.users._monitor.uid == 452
-          && cfg.users.groups._monitor.gid == 452
-          && service.RunAtLoad
-          && service.KeepAlive
-          && service.ThrottleInterval == 30
-          && service.Umask == 63
-          && service.WorkingDirectory == "/var/lib/_monitor"
-          && service.StandardOutPath == "/dev/null"
-          && service.StandardErrorPath == "/dev/null"
-          && env.LISTEN == "100.100.100.100:45876"
-          && env.DATA_DIR == "/var/lib/_monitor"
-          && env.CHECK_UPDATES == "false"
-          &&
-            builtins.attrNames env == [
-              "CHECK_UPDATES"
-              "DATA_DIR"
-              "HOME"
-              "KEY"
-              "LISTEN"
-              "PATH"
-            ]
-          && daemon.command != "";
-        plists = map (
-          cfg:
-          pkgs.writeText "homelab-beszel-agent.plist"
-            cfg.environment.launchDaemons."org.nixos.homelab-beszel-agent.plist".text
-        ) fixtures;
-      in
-      assert address.check "100.64.0.1" && address.check "100.127.255.254";
-      assert builtins.all (value: !(address.check value)) [
-        "0.0.0.0"
-        "::"
-        "127.0.0.1"
-        "192.168.1.1"
-        "100.63.0.1"
-        "100.128.0.1"
-        "100.100.100.256"
-        "100.100.100.100:45876"
-        "node.example.ts.net"
-      ];
-      assert
-        !(key.check "") && !(key.check "private-key") && !(key.check "ssh-ed25519 abc\nTOKEN=secret");
-      assert builtins.all valid fixtures;
-      pkgs.runCommand "homelab-beszel-agent-settings-check" { } ''
-        for plist in ${pkgs.lib.concatStringsSep " " (map toString plists)}; do
-          test "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$plist")" = /bin/sh
-          test "$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$plist")" = -c
-          /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$plist" | /usr/bin/grep -q '^/bin/wait4path /nix/store && exec '
-          test "$(/usr/bin/plutil -extract UserName raw -o - "$plist")" = _monitor
-        done
-        touch "$out"
-      '';
     runner-concurrency-limits =
       let
         options = self.darwinConfigurations.homelab-macbook.options.homelab.runners;

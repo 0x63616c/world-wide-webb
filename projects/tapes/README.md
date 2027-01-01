@@ -1,8 +1,11 @@
 # Tapes
 
-A private home video app for movies, shows and DJ sets kept on the NAS. The Mac mini serves
-the library and remembers progress; the iPhone, Mac and Apple TV apps browse and play it.
+A private home video app for movies, shows and DJ sets kept on the NAS. A server
+shares the library and remembers progress; the iPhone, Mac and Apple TV apps browse and play it.
 Distributed through TestFlight only.
+
+The Mac mini no longer runs the server, so the installed apps cannot load the library until a
+server answers at their address ([retired services](../homelab/docs/backups.md#retired-services)).
 
 ## Parts
 
@@ -55,6 +58,4 @@ xcodegen generate   # in projects/tapes; then open Tapes.xcodeproj
   extension (`co.worldwidewebb.tapes.TopShelf`) with separate profiles; `app.yml` lists the
   extension under `extensions`.
 - **Server:** CI tests the server and builds `ghcr.io/0x63616c/www-tapes`. On `main` it pushes
-  the image, and `tapes-promotion.yml` pins the digest in
-  `projects/homelab/services/tapes/release.json`. The homelab deploys it; see
-  [projects/homelab/docs/tapes.md](../homelab/docs/tapes.md).
+  the image. Nothing deploys it.

@@ -36,9 +36,7 @@ archives; their historical format does not change the current snapshot format.
 
 Other assigned services have their own snapshots: cold Home Assistant and
 Bambuddy data/identity copies; a verified logical Hindsight dump plus a brief
-stop for its Codex directory; Penpot PostgreSQL/assets/Valkey; and Beszel's
-database and private identity. Golink's stopped-writer archive preserves its
-SQLite links and tsnet identity together. Sunday Hindsight exports provide an additional
+stop for its Codex directory; and Penpot PostgreSQL/assets/Valkey. Sunday Hindsight exports provide an additional
 portable recovery path. Preserve actual image digests and service assignments.
 
 The recovery archive includes Compose/configuration, image identities and
@@ -100,6 +98,25 @@ for an explicit scoped local capture. Mutation commands run as `_containers` und
 `homelab-operation`; the publisher alone uses its separate lock during transfer.
 These sets declare their exact service coverage and cannot stand in for full-host
 recovery. The verifier can require full-host scope with `--require-full`.
+
+## Retired services
+
+Retiring Beszel, golink and Tapes stops and removes their containers and networks. It
+deletes no data, and new backups no longer include them. What stays on the Mini, in the
+`services` Docker runtime:
+
+| Service | Volume | Contents | Payload in older full sets |
+| --- | --- | --- | --- |
+| Beszel | `beszel_beszel_data` | Monitoring history, hub SSH identity | `beszel-data.tar.gz` |
+| golink | `golink_data` | `golink.db` links, tailnet identity of node `go` | `golink-data.tar.gz` |
+| Tapes | `tapes_data` | `progress.sqlite` watch progress | `tapes-data.tar.gz` |
+
+Older full sets still pass `verify-backup.py` and carry each service's Compose definition.
+The seven-set local limit ages them out of the Mini; the NAS copies are append-only.
+The Tapes library is the NAS share `/volume1/Tapes` and was never in a backup set.
+
+To bring a service back, revert its retirement commit: the kept volume is used as it is.
+Never run a restored golink identity beside another `go` node.
 
 ## Cloudflare state is a separate recovery requirement
 

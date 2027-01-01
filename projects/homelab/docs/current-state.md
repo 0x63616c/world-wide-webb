@@ -19,20 +19,16 @@ assignment. `hosts/<name>.nix` holds each host's settings.
 
 - M2, 8 GB. The services VM has 4 GiB and the Home Assistant VM 3 GiB, leaving about
   1 GiB for macOS. Watch memory pressure.
-- Assigned services: `control-center`, `bambuddy`, `hindsight`, `cloudflared`, `beszel`,
-  `golink`, `home-assistant` and `tapes`.
+- Assigned services: `control-center`, `bambuddy`, `hindsight`, `cloudflared` and
+  `home-assistant`.
 - Home Assistant runs as a container in its own bridged Colima VM on `en1`, at
   `192.168.0.130/24` with gateway `192.168.0.1`. Its LAN UI is `http://192.168.0.130:8123`.
   The other services share the `services` Colima VM.
-- Local ports: Control Center `127.0.0.1:4202`, Bambuddy `127.0.0.1:8000`, Beszel
-  `127.0.0.1:8090`, Hindsight `8888` and `9999` on all interfaces.
-- Tapes (`services/tapes`, LAN port `4300`, read-only NAS NFS library) is defined but
-  not yet assigned: it is added to `homelab.json` after its first `release.json` pin
-  and `tapes_data` volume exist ([tapes](tapes.md)).
+- Local ports: Control Center `127.0.0.1:4202`, Bambuddy `127.0.0.1:8000`, Hindsight
+  `8888` and `9999` on all interfaces.
 - Tailnet names: the Control Center apps use `https://homelab.tail8c014d.ts.net`
-  ([access](control-center-access.md)), Bambuddy has its own node
-  `bambuddy.tail8c014d.ts.net` and golink answers at `go.tail8c014d.ts.net`
-  ([golink](golink.md)).
+  ([access](control-center-access.md)) and Bambuddy has its own node
+  `bambuddy.tail8c014d.ts.net`.
 - Control Center workers are enabled, and the bedroom wall switch is bound to
   `binary_sensor.shelly_bedroom_input_0` ([operations](operations.md)).
 - Backups are enabled: a full set daily at 04:15 and a Control Center set every hour.
@@ -72,5 +68,7 @@ a pin change to `services/control-center/release.json` ([releases](releases.md))
   `read:packages`. A narrower token would reduce its access; pulls do not need one.
 - Penpot is no longer assigned to a host, but its service definition, backup scope and
   secrets entries are still in the repository until its retirement is finished.
+- Beszel, golink and Tapes are retired; their data is kept until someone deletes it
+  ([retired services](backups.md#retired-services)). Neither Mac has host monitoring.
 - No isolated restore of a real backup set is recorded in this repository
   ([restore rehearsal](restore-rehearsal.md)).
