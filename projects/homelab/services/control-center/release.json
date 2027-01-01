@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "sourceRepository": "0x63616c/world-wide-webb",
-  "sourceRevision": "7adfd83c8bd0179e164b75273bd9d5458ff8d873",
-  "image": "ghcr.io/0x63616c/www-control-center-mini@sha256:59056c1eacd94dbe727056dba1d754ff1fe0618c4a600d126f8f08eac9d5f6d0",
+  "sourceRevision": "71c73578965a092286e017bf1db7fd461541f01e",
+  "image": "ghcr.io/0x63616c/www-control-center-mini@sha256:0d0aa30f9331c406736a4ddc4ea11bea4557fd3441beea7e7020b732211a24f9",
   "databaseEngine": "sqlite"
 }
