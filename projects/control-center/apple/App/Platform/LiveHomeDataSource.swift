@@ -91,6 +91,10 @@ import UIKit
         weatherProvider = LiveWeatherProvider(api: WeatherAPI(client: client))
         sonosProvider = LiveSonosProvider(
             api: SonosAPI(configuration: configuration, transport: resolvedTransport), lockDefaults: sonosLockDefaults)
+        sonosProvider.reportMacMediaUnavailable = { [weak self] in
+            self?.errorMessage = "Mac Play/Pause is unavailable"
+            self?.errorRevision += 1
+        }
     }
 
     func status(for module: HomeModule) -> HomeModuleStatus {

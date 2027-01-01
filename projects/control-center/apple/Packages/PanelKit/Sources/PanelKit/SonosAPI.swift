@@ -32,6 +32,7 @@ public struct SonosRoom: Decodable, Sendable, Equatable, Identifiable {
     public let transportState: String
     public let sourceLabel: String?
     public let sourceKind: SonosSource
+    public let usesMacMedia: Bool?
     public let trackTitle: String?
     public let trackArtist: String?
     public let albumArtUri: String?

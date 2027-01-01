@@ -313,6 +313,8 @@ struct SoundRoom: Identifiable, Equatable {
         )
     }
     var sourceKind: SoundSource = .spotify
+    var usesMacMedia = false
+    var playPauseSymbol: String { usesMacMedia ? "playpause.fill" : playing ? "pause.fill" : "play.fill" }
     var sourceLabel: String? = "Spotify"
     var albumArtUri: String? = nil
     var trackTitle: String? {

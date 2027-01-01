@@ -4,6 +4,7 @@ pub mod climate;
 pub mod diagnostics;
 pub mod host;
 pub mod lights;
+pub mod mac_media;
 pub mod notifications;
 pub mod profiles;
 pub mod releases;

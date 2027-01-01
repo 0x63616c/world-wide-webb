@@ -1,4 +1,4 @@
-//! Sonos uses Home Assistant as its sole control plane. Read topology fresh;
+//! Read Sonos topology fresh from Home Assistant;
 //! never retry ambiguous physical writes.
 use crate::{
     AppState,
@@ -10,6 +10,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::BTreeMap;
+
+const DESK: &str = "media_player.desk";
+
+fn source_is_line_in(source: &str) -> bool {
+    source.to_lowercase().contains("line")
+}
+
+fn uses_mac_media(coordinator: &Entity) -> bool {
+    coordinator.entity_id == DESK && attr(coordinator, "source").is_some_and(source_is_line_in)
+}
 
 fn unavailable() -> ApiError {
     ApiError {
@@ -66,7 +76,7 @@ fn room(e: &Entity, all: &[Entity], calibration: &BTreeMap<String, i64>) -> Valu
     let lower = source.unwrap_or("").to_lowercase();
     let (kind, label) = if lower.is_empty() || lower == "idle" {
         ("idle", None)
-    } else if lower.contains("line") {
+    } else if source.is_some_and(source_is_line_in) {
         ("line-in", Some("Line-In"))
     } else if lower.contains("tv") {
         ("tv", Some("TV"))
@@ -95,7 +105,7 @@ fn room(e: &Entity, all: &[Entity], calibration: &BTreeMap<String, i64>) -> Valu
         "uuid":e.entity_id,"deviceIp":e.entity_id,"coordinatorUuid":coordinator,"memberUuids":group,"isCoordinator":own,
         "volume":e.attributes.get("volume_level").and_then(Value::as_f64).map(|v|(v*100.0).round() as i64).unwrap_or(0),
         "baseline":calibration.get(&e.entity_id),"muted":e.attributes.get("is_volume_muted").and_then(Value::as_bool).unwrap_or(false),
-        "transportState":transport,"sourceLabel":label,"sourceKind":kind,
+        "transportState":transport,"sourceLabel":label,"sourceKind":kind,"usesMacMedia":uses_mac_media(playback),
         "trackTitle":attr(playback,"media_title"),"trackArtist":attr(playback,"media_artist"),"albumArtUri":attr(playback,"entity_picture"),
         "availability":availability,"groupStatus":if own { "Standalone".to_owned() } else { format!("Following {}",coordinator.trim_start_matches("media_player.")) }
     });
@@ -262,6 +272,16 @@ pub async fn command(State(s): State<AppState>, Json(cmd): Json<Command>) -> Res
         }
         Command::Transport { room, command } => {
             valid(&room)?;
+            if matches!(command, Transport::Play | Transport::Pause)
+                && all.iter().any(|entity| {
+                    entity.entity_id == room
+                        && members(entity).first().is_some_and(|id| id == &room)
+                        && uses_mac_media(entity)
+                })
+            {
+                s.mac_media.play_pause().await?;
+                return Ok(Json(Value::Null));
+            }
             let service = match command {
                 Transport::Play => "media_play",
                 Transport::Pause => "media_pause",
