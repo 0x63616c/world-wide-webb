@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Propose one tested app image pin (Control Center or Tapes); required checks and homelab own deployment.
+"""Propose one tested Control Center image pin; required checks and homelab own deployment.
 
 The caller must first validate successful trusted-main CI and its immutable image
 artifact. A repository-scoped SSH deploy key makes this push trigger normal CI;
@@ -30,7 +30,6 @@ def validator(service):
 
 
 release = validator("control-center")
-tapes = validator("tapes")
 MANIFEST = "projects/homelab/services/control-center/release.json"
 TARGETS = {
     "control-center": dict(
@@ -46,12 +45,6 @@ TARGETS = {
             }
         ),
         name="Control Center",
-    ),
-    "tapes": dict(
-        manifest="projects/homelab/services/tapes/release.json",
-        validate=tapes.validate,
-        candidate=tapes.promote,
-        name="Tapes",
     ),
 }
 

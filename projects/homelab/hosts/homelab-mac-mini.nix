@@ -16,8 +16,4 @@
   homelab.containers.controlCenter.workersEnabled = true;
   homelab.containers.controlCenter.bedroomSwitchInput = "binary_sensor.shelly_bedroom_input_0";
   homelab.backups.enable = true;
-  homelab.monitoring.agent = {
-    enable = true;
-    listenAddress = "100.73.156.11";
-  };
 }

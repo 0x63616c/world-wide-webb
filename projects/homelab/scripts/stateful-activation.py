@@ -49,6 +49,12 @@ PENPOT_CONTAINERS = {
     "penpot-penpot-valkey-1",
 }
 PENPOT_VOLUMES = ("penpot_assets", "penpot_postgres", "penpot_valkey")
+# Compose project -> its containers. Retiring these keeps their data volumes.
+RETIRED_PROJECTS = {
+    "beszel": {"beszel-beszel-1", "beszel-data-owner-1"},
+    "golink": {"golink"},
+    "tapes": {"tapes"},
+}
 NIX_ENV = "/nix/var/nix/profiles/default/bin/nix-env"
 ACTIVATE_TIMEOUT = 1800
 # activate's preActivation waits up to 7800 s for the runner controller to drain
@@ -94,10 +100,36 @@ def retire_penpot(log):
     log.write("Penpot containers, data volumes and network retired.\n")
 
 
+def retire_keeping_data(project, log):
+    """Stop and remove one retired Compose project's containers and network, never its volumes."""
+    docker = ["/run/current-system/sw/bin/docker", "--host", SERVICES_DOCKER]
+
+    def command(*args):
+        return subprocess.run([*docker, *args], check=True, capture_output=True, text=True, timeout=180).stdout.strip()
+
+    listing = ("ps", "-a", "--filter", "label=com.docker.compose.project=" + project, "--format", "{{.Names}}")
+    names = set(command(*listing).splitlines())
+    if names - RETIRED_PROJECTS[project]:
+        raise RuntimeError(project + " project has unexpected containers; retirement needs inspection")
+    for name in sorted(names):
+        # A graceful stop lets SQLite close cleanly: the kept volume is the recovery copy.
+        command("stop", "--time", "120", name)
+        command("rm", name)
+    if command(*listing):
+        raise RuntimeError(project + " containers remain after retirement")
+    if project + "_default" in command("network", "ls", "--format", "{{.Name}}").splitlines():
+        command("network", "rm", project + "_default")
+    log.write(project + " containers and network retired; data volumes kept.\n")
+
+
 def retire_services(services, log):
-    if services != ["penpot"]:
+    if set(services) - RETIRED_PROJECTS.keys() - {"penpot"}:
         raise ValueError("Unknown service retirement")
-    retire_penpot(log)
+    for service in services:
+        if service == "penpot":
+            retire_penpot(log)
+        else:
+            retire_keeping_data(service, log)
 
 
 def system_path(path):

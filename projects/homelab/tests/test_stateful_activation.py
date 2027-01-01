@@ -122,6 +122,59 @@ class StatefulActivationTests(unittest.TestCase):
                 activation.retire_penpot(io.StringIO())
         self.assertEqual(run.call_count, 1)
 
+    def retire_with_docker(self, services, containers):
+        """Run a retirement against a fake Docker holding {project: [container]}; return its mutations."""
+        calls = []
+
+        def docker(command, **kwargs):
+            self.assertTrue(kwargs["check"])
+            args = command[3:]
+            output = ""
+            if args[0] == "ps":
+                output = "\n".join(containers[args[3].rsplit("=", 1)[1]])
+            elif args[:2] == ["network", "ls"]:
+                output = "bridge\ngolink_default\nbambuddy_default"
+            else:
+                calls.append(args)
+                if args[0] == "rm":
+                    for names in containers.values():
+                        if args[1] in names:
+                            names.remove(args[1])
+            return subprocess.CompletedProcess(command, 0, output)
+
+        with patch.object(activation.subprocess, "run", side_effect=docker):
+            try:
+                activation.retire_services(services, io.StringIO())
+            except RuntimeError as error:
+                return calls, str(error)
+        return calls, None
+
+    def test_retirement_stops_and_removes_containers_but_never_volumes(self):
+        calls, error = self.retire_with_docker(
+            ["beszel", "golink", "tapes"],
+            {"beszel": ["beszel-beszel-1", "beszel-data-owner-1"], "golink": ["golink"], "tapes": []},
+        )
+        self.assertIsNone(error)
+        self.assertEqual(
+            calls,
+            [
+                ["stop", "--time", "120", "beszel-beszel-1"],
+                ["rm", "beszel-beszel-1"],
+                ["stop", "--time", "120", "beszel-data-owner-1"],
+                ["rm", "beszel-data-owner-1"],
+                ["stop", "--time", "120", "golink"],
+                ["rm", "golink"],
+                ["network", "rm", "golink_default"],
+            ],
+        )
+
+    def test_retirement_refuses_an_unexpected_container_or_unknown_service(self):
+        calls, error = self.retire_with_docker(["tapes"], {"tapes": ["tapes", "tapes-extra-1"]})
+        self.assertEqual(calls, [])
+        self.assertIn("unexpected containers", error)
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            activation.retire_services(["control-center"], io.StringIO())
+
     def test_backup_activation_and_health_failures_retain_barrier_and_never_rollback(self):
         for phase, events in [
             ("backup", ["backup"]),

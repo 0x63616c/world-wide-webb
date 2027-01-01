@@ -2,9 +2,9 @@
 
 import re
 
-SERVICES = frozenset(
-    ("control-center", "bambuddy", "hindsight", "cloudflared", "penpot", "beszel", "golink", "home-assistant", "tapes")
-)
+# Owner-approved retirements. A host updating from an older generation still lists them.
+RETIRED = frozenset(("penpot", "beszel", "golink", "tapes"))
+SERVICES = RETIRED | {"control-center", "bambuddy", "hindsight", "cloudflared", "home-assistant"}
 
 
 def assigned(metadata):
@@ -47,9 +47,8 @@ def plan_deployment(previous, candidate):
     if not previous.get("host") or previous.get("host") != candidate.get("host"):
         raise ValueError("Candidate host differs from the running host")
     retired = [service for service in old if service not in new]
-    # Owner-approved Penpot retirement drops its data; other removals still need
-    # their own stopped-source workflow and recovery decision.
-    if retired and retired != ["penpot"]:
+    # Other removals still need their own stopped-source workflow and recovery decision.
+    if set(retired) - RETIRED:
         raise ValueError("Service removal needs an explicit source-stopped retirement workflow")
     before, after = descriptors(previous), descriptors(candidate)
     reasons = {}

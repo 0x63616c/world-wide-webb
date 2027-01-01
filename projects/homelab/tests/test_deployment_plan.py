@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from deployment_plan import plan_deployment
 
 
-def generation():
-    names = ["control-center", "penpot", "home-assistant"]
+def generation(*extra):
+    names = ["control-center", "penpot", "home-assistant", *extra]
     return {
         "host": "fixture",
         "services": names,
@@ -70,6 +70,18 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan["retire"], ["penpot"])
         self.assertEqual(plan["backup"], [])
         self.assertEqual(plan["reconcile"], [])
+
+    def test_services_retired_together_leave_the_rest_of_the_plan_unchanged(self):
+        retired = ["beszel", "golink", "tapes"]
+        old, new = generation(*retired), generation()
+        new["inputs"]["shared"]["safety"] = "b" * 64
+        plan = plan_deployment(old, new)
+        self.assertEqual(plan["retire"], retired)
+        self.assertEqual(plan["backup"], new["services"])
+        self.assertEqual(plan["reconcile"], new["services"])
+        new["services"].remove("control-center")
+        with self.assertRaisesRegex(ValueError, "removal"):
+            plan_deployment(old, new)
 
     def test_other_removals_and_invalid_inputs_fail_before_actions(self):
         old, new = generation(), generation()

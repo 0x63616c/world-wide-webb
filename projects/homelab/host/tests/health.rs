@@ -49,8 +49,6 @@ impl Fixture {
             "bambu-studio-api",
             "bambuddy-tailscale",
             "hindsight",
-            "golink",
-            "beszel-beszel-1",
             "www-tunnel-cloudflared-1",
             "www-home-assistant-home-assistant-1",
             "penpot-penpot-frontend-1",
@@ -60,7 +58,6 @@ impl Fixture {
             "penpot-penpot-mcp-1",
             "penpot-penpot-postgres-1",
             "penpot-penpot-valkey-1",
-            "tapes",
         ] {
             fixture.json(&format!("{name}.json"), json!({"running":true,"health":if ["bambuddy-tailscale","www-tunnel-cloudflared-1"].contains(&name) { Value::Null } else { json!("healthy") },"image":match name {"www-control-center-www-1" => image.clone(),"www-control-center-postgres-1" => postgres.clone(),_ => "fixture-image".into()}}));
         }
@@ -128,8 +125,6 @@ fn required_docker_health_is_not_optional_even_for_inherited_bambuddy_check() {
         (Service::Bambuddy, "bambuddy"),
         (Service::Bambuddy, "bambu-studio-api"),
         (Service::Hindsight, "hindsight"),
-        (Service::Beszel, "beszel-beszel-1"),
-        (Service::Tapes, "tapes"),
         (
             Service::HomeAssistant,
             "www-home-assistant-home-assistant-1",
@@ -355,38 +350,4 @@ fn penpot_static_frontend_cannot_hide_backend_or_protocol_failures() {
         fixture.flag(&format!("penpot-protocol-fails-{role}"));
         assert_eq!(fixture.check(), Err(HealthError::UnhealthyContainer(name)));
     }
-}
-
-#[test]
-fn beszel_health_uses_the_services_vm_and_requires_healthy_hub() {
-    let fixture = Fixture::new(vec![Service::Beszel]);
-    fixture.check().unwrap();
-    assert_eq!(fixture.events(), "inspect beszel-beszel-1\n");
-    fixture.change("beszel-beszel-1.json", "running", json!(false));
-    assert_eq!(
-        fixture.check(),
-        Err(HealthError::UnhealthyContainer("beszel-beszel-1"))
-    );
-    assert_eq!(
-        serde_json::from_str::<Service>("\"beszel\"").unwrap(),
-        Service::Beszel
-    );
-}
-
-#[test]
-fn golink_requires_running_container_and_tailnet_http_readiness() {
-    let fixture = Fixture::new(vec![Service::Golink]);
-    fixture.check().unwrap();
-    assert_eq!(fixture.events(), "inspect golink\n");
-    fixture.change("golink.json", "running", json!(false));
-    assert_eq!(
-        fixture.check(),
-        Err(HealthError::UnhealthyContainer("golink"))
-    );
-    fixture.change("golink.json", "running", json!(true));
-    fixture.flag("golink-http-fails");
-    assert_eq!(
-        fixture.check(),
-        Err(HealthError::UnhealthyContainer("golink"))
-    );
 }

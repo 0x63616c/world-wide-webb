@@ -5,6 +5,7 @@
     "projects/golink-safari/**",
     "projects/minecraft/**",
     ".github/workflows/golink-safari-ci.yml",
+    ".github/workflows/tapes-promotion.yml",
     "projects/folding/.cursor/**",
     "projects/folding/.githooks/**",
     ".config/aseprite/**",
@@ -520,8 +521,7 @@
       "repo.tooling"
     ],
     ".github/workflows/tapes-ci.yml": ["tapes.server"],
-    ".github/workflows/tapes-delivery.yml": ["tapes.native"],
-    ".github/workflows/tapes-promotion.yml": ["tapes.server"]
+    ".github/workflows/tapes-delivery.yml": ["tapes.native"]
   },
   "checks": {
     "homelab.operations": {

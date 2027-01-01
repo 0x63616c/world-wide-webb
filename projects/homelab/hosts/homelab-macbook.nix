@@ -120,8 +120,4 @@
     };
     secretsFile = ../secrets/homelab-macbook-release-runner.sops.yaml;
   };
-  homelab.monitoring.agent = {
-    enable = true;
-    listenAddress = "100.96.15.83";
-  };
 }

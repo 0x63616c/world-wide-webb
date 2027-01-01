@@ -25,18 +25,6 @@ class DeliveryTests(unittest.TestCase):
         self.token.write_bytes(b"synthetic-token")
         self.token.chmod(0o400)
 
-    @patch.object(reconcile.subprocess, "run")
-    def test_golink_projects_only_its_enrollment_environment(self, run):
-        source = self.source / "golink-env"
-        source.write_bytes(b"TS_AUTHKEY=synthetic-key\n")
-        source.chmod(0o400)
-        reconcile.reconcile("golink", self.source, self.runtime, self.root / "compose", self.root / "compose.env")
-        destination = self.runtime / "golink/environment"
-        self.assertEqual(destination.read_bytes(), source.read_bytes())
-        self.assertEqual(run.call_args.kwargs["env"]["GOLINK_ENV_FILE"], str(destination))
-        self.assertNotIn("TS_AUTHKEY", run.call_args.kwargs["env"])
-        self.assertNotIn("synthetic-key", str(run.call_args.args))
-
     def run_reconcile(self):
         reconcile.reconcile("cloudflared", self.source, self.runtime, self.root / "compose", self.root / "compose.env")
 
@@ -165,43 +153,6 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("--force-recreate", run.call_args.args[0])
 
     @patch.object(reconcile.subprocess, "run")
-    def test_beszel_projects_only_bootstrap_and_inventory_and_recreates_on_config_change(self, run):
-        source = self.source / "beszel-env"
-        source.write_bytes(b"USER_EMAIL=fixture@example.test\nUSER_PASSWORD=synthetic-password$\n")
-        source.chmod(0o400)
-        compose = self.root / "compose"
-        (compose / "beszel").mkdir(parents=True)
-        config = compose / "beszel/config.yml"
-        config.write_text("systems: []\n")
-
-        def deliver():
-            reconcile.reconcile("beszel", self.source, self.runtime, compose, self.root / "compose.env")
-
-        deliver()
-        destination = self.runtime / "beszel"
-        self.assertEqual({p.name for p in destination.iterdir()}, {"environment", "config.yml"})
-        self.assertEqual((destination / "environment").read_bytes(), source.read_bytes())
-        self.assertEqual((destination / "config.yml").stat().st_mode & 0o777, 0o600)
-        env = run.call_args.kwargs["env"]
-        self.assertEqual(env["BESZEL_ENV_FILE"], str(destination / "environment"))
-        self.assertEqual(env["BESZEL_CONFIG_FILE"], str(destination / "config.yml"))
-        self.assertNotIn("synthetic-password", str(run.call_args))
-        deliver()
-        self.assertNotIn("--force-recreate", run.call_args.args[0])
-        config.write_text("systems: [{name: fixture, users: [__BESZEL_OWNER_EMAIL__]}]\n")
-        deliver()
-        self.assertIn("--force-recreate", run.call_args.args[0])
-        self.assertEqual(
-            (destination / "config.yml").read_text(), 'systems: [{name: fixture, users: ["fixture@example.test"]}]\n'
-        )
-        deliver()
-        self.assertNotIn("--force-recreate", run.call_args.args[0])
-        source.chmod(0o600)
-        source.write_bytes(b"USER_PASSWORD=synthetic-password$\n")
-        with self.assertRaisesRegex(RuntimeError, "one private USER_EMAIL"):
-            deliver()
-
-    @patch.object(reconcile.subprocess, "run")
     def test_control_center_uses_git_release_images(self, run):
         compose = self.root / "compose"
         (compose / "control-center").mkdir(parents=True)
@@ -217,22 +168,6 @@ class DeliveryTests(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["WWW_IMAGE"], release["image"])
         self.assertNotIn("POSTGRES_IMAGE", env)
-
-    @patch.object(reconcile.subprocess, "run")
-    def test_tapes_uses_only_the_validated_git_release_image(self, run):
-        compose = self.root / "compose"
-        (compose / "tapes").mkdir(parents=True)
-        image = "ghcr.io/0x63616c/www-tapes@sha256:" + "b" * 64
-        release = {"schemaVersion": 1, "sourceRepository": "0x63616c/world-wide-webb", "sourceRevision": "a" * 40}
-        (compose / "tapes/release.json").write_text(json.dumps({**release, "image": image}))
-        with patch.dict(os.environ, {"TAPES_IMAGE": "unreviewed:latest"}):
-            reconcile.reconcile("tapes", self.source, self.runtime, compose, self.root / "compose.env")
-        self.assertEqual(run.call_args.kwargs["env"]["TAPES_IMAGE"], image)
-        (compose / "tapes/release.json").write_text(
-            json.dumps({**release, "image": "ghcr.io/0x63616c/www-tapes:latest"})
-        )
-        with self.assertRaises(ValueError):
-            reconcile.reconcile("tapes", self.source, self.runtime, compose, self.root / "compose.env")
 
 
 if __name__ == "__main__":

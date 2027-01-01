@@ -6,11 +6,11 @@
 }:
 let
   # Determinate Nix uses GID 350 and build UIDs starting at 351.
+  # 452 is taken: the retired Beszel agent's _monitor account is still on both Macs.
   accounts = {
     _containers = 450;
     _runner = 451;
   }
-  // lib.optionalAttrs config.homelab.monitoring.agent.enable { _monitor = 452; }
   // lib.optionalAttrs config.homelab.hostRunners.enable { _hostrunner = 453; }
   // lib.optionalAttrs config.homelab.releaseRunner.enable { _vovrelease = 454; };
   managedUsers = lib.genAttrs config.users.knownUsers (name: config.users.users.${name}.uid);

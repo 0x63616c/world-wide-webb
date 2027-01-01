@@ -70,14 +70,11 @@ in
     services = lib.mkOption {
       type = lib.types.listOf (
         lib.types.enum [
-          "golink"
-          "beszel"
           "bambuddy"
           "control-center"
           "hindsight"
           "cloudflared"
           "penpot"
-          "tapes"
         ]
       );
       default = [ ];

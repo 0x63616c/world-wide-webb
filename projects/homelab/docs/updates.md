@@ -12,7 +12,7 @@ Comin reads the `projects/homelab` flake from the promoted repository.
 Evaluated per-application and shared inputs feed the pure deployment planner.
 Application image/configuration/credential changes select their applications;
 shared runtime/storage changes select affected applications and require off-host
-recovery. Host monitoring-agent changes leave application inputs unchanged.
+recovery. Host-only settings leave application inputs unchanged.
 Unknown/old descriptors retain full protection. Image-only Compose edits are local
 recovery changes; other Compose edits conservatively require an off-host point.
 Host ciphertext rotation selects all consumers without exposing plaintext digests.
@@ -22,7 +22,9 @@ old state, activates Nix, reconciles selected projects with two concurrent child
 checks selected/dependent readiness and records phase timings. HA precedes dependent
 Control Center acceptance. Cold snapshots and image pulls stay sequential; both host
 and VM admission reserves are checked before pulls. A new assignment still needs
-existing restored volumes and provisioning; removal requires explicit retirement.
+existing restored volumes and provisioning. Removing a service from `homelab.json` is
+refused unless `deployment_plan.py` lists it as retired; the transaction then removes
+its containers before activation ([retired services](backups.md#retired-services)).
 
 Ordinary application updates require a complete, fsynced, verified local recovery
 point. NAS publication runs independently. Shared VM/storage/safety changes wait for

@@ -12,14 +12,11 @@ from pathlib import Path
 
 WWW_KEYS = ("HA_TOKEN", "ALARM_API_TOKEN", "HOME_LAT", "HOME_LON", "WIFI_GUEST_SSID", "WIFI_GUEST_PASSWORD")
 FILES = {
-    "golink": {"environment": "golink-env"},
     "control-center": {name: "www-" + name for name in WWW_KEYS},
     "hindsight": {"environment": "hindsight-env"},
-    "beszel": {"environment": "beszel-env"},
     "penpot": {"environment": "penpot-env"},
     "cloudflared": {"TUNNEL_TOKEN": "tunnel-token"},
     "bambuddy": {"environment": "bambuddy-environment"},
-    "tapes": {},
 }
 
 
@@ -54,32 +51,26 @@ def read_private_file(path):
 
 def compose_environment(service, destination, compose_root):
     env = os.environ.copy()
-    if service in ("control-center", "tapes"):
+    if service == "control-center":
         # Release versions are reviewed Git configuration, never secret-file
         # overrides. The independent promotion validator also checks CI input.
         release = json.loads((compose_root / service / "release.json").read_text())
         import importlib.util
 
-        spec = importlib.util.spec_from_file_location("promotion", Path(__file__).with_name(f"promote-{service}.py"))
+        spec = importlib.util.spec_from_file_location(
+            "promotion", Path(__file__).with_name("promote-control-center.py")
+        )
         promotion = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(promotion)
         promotion.validate(release)
-        if service == "tapes":
-            env.update(TAPES_IMAGE=release["image"])
-        else:
-            env.update(WWW_IMAGE=release["image"])
-            env.pop("POSTGRES_IMAGE", None)
+        env.update(WWW_IMAGE=release["image"])
+        env.pop("POSTGRES_IMAGE", None)
     # These paths contain only the selected service's files and are inside
     # Colima's service-user home mount; never expose the SOPS backing store.
     env.update(
         {
             "control-center": {"WWW_SECRETS_DIR": str(destination)},
             "hindsight": {"HINDSIGHT_ENV_FILE": str(destination / "environment")},
-            "golink": {"GOLINK_ENV_FILE": str(destination / "environment")},
-            "beszel": {
-                "BESZEL_ENV_FILE": str(destination / "environment"),
-                "BESZEL_CONFIG_FILE": str(destination / "config.yml"),
-            },
             "penpot": {
                 "PENPOT_ENV_FILE": str(destination / "environment"),
                 "PENPOT_MCP_TEMPLATE": str(destination / "mcp-locations.conf.template"),
@@ -89,7 +80,6 @@ def compose_environment(service, destination, compose_root):
                 "BAMBUDDY_ENV_FILE": str(destination / "environment"),
                 "BAMBUDDY_SERVE_CONFIG": str(destination / "serve.json"),
             },
-            "tapes": {},
         }[service]
     )
     return env
@@ -105,20 +95,6 @@ def reconcile(service, source, runtime, compose_root, compose_env):
     with os.fdopen(fd, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         material = {name: read_private_file(source / key) for name, key in FILES[service].items()}
-        if service == "beszel":
-            material["config.yml"] = (compose_root / service / "config.yml").read_bytes()
-            if b"__BESZEL_OWNER_EMAIL__" in material["config.yml"]:
-                owners = [
-                    line[len(b"USER_EMAIL=") :]
-                    for line in material["environment"].splitlines()
-                    if line.startswith(b"USER_EMAIL=")
-                ]
-                if len(owners) != 1 or not owners[0]:
-                    raise RuntimeError("Beszel inventory requires one private USER_EMAIL")
-                # JSON strings are valid YAML scalars, including quotes and backslashes.
-                material["config.yml"] = material["config.yml"].replace(
-                    b"__BESZEL_OWNER_EMAIL__", json.dumps(owners[0].decode()).encode()
-                )
         if service == "penpot":
             material["mcp-locations.conf.template"] = (
                 compose_root / service / "mcp-locations.conf.template"
