@@ -92,7 +92,7 @@ struct PanelProfileSelector: ViewModifier {
             contentInsets: contentInsets,
             itemSide: Self.avatarSide,
             inset: inset,
-            glassEdgeInset: LauncherGlassSurface.edgeInset)
+            glassEdgeInset: 8)
     }
 
     private var launcherPhoto: Data {

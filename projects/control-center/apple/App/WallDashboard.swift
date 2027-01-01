@@ -2,16 +2,18 @@ import SwiftUI
 
 struct WallDashboard: View {
     let store: any HomeDataSource
-    let openApps: () -> Void
-    let openClock: () -> Void
     @Environment(\.panelContentInsets) private var insets
+    @State private var room: Accessory = .bedroom
+    @State private var panel: LightTab?
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("wall.light") private var light = false
 
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 840 && geo.size.width > geo.size.height && geo.size.height >= 570
             let count = wide ? 3 : (geo.size.width >= 650 ? 2 : 1)
-            let scale = min(wide ? geo.size.height / 615 : 1.45, (geo.size.width + 14) / CGFloat(318 * count))
+            let scale = min(
+                wide ? geo.size.height / 615 : count == 1 ? 1.12 : 1.45, (geo.size.width + 14) / CGFloat(318 * count))
             let height = wide ? geo.size.height / scale : 646
             Group {
                 if wide {
@@ -25,7 +27,9 @@ struct WallDashboard: View {
                             }
                             audio(height)
                         } else {
-                            columns(height)
+                            glance(332)
+                            lighting(height)
+                            audio(height)
                         }
                     }
                 }
@@ -34,9 +38,22 @@ struct WallDashboard: View {
             .lineLimit(1).minimumScaleFactor(0.6)
             .scaleEffect(scale, anchor: .top)
             .frame(width: geo.size.width, height: wide ? geo.size.height : nil, alignment: .top)
-            .modifier(WallScroll(enabled: !wide, height: (count == 2 ? 1306 : 1966) * scale))
+            .modifier(WallScroll(enabled: !wide, height: (count == 2 ? 1306 : 1652) * scale))
         }
         .padding(insets).padding(10)
+        .allowsHitTesting(panel == nil)
+        .accessibilityHidden(panel != nil)
+        .overlay {
+            if let panel {
+                Color.black.opacity(0.56).ignoresSafeArea()
+                    .onTapGesture { self.panel = nil }.accessibilityHidden(true)
+                WallLightPanel(store: store, room: $room, tab: panel, close: { self.panel = nil })
+                    .padding(insets).padding(12)
+                    .transition(
+                        reduce ? .opacity : .scale(scale: 0.82, anchor: .init(x: 0.5, y: 0.7)).combined(with: .opacity))
+            }
+        }
+        .animation(reduce ? nil : .spring(duration: 0.36, bounce: 0.18), value: panel != nil)
         .buttonStyle(WallPress())
         .foregroundStyle(Color.primary)
         .tint(.primary)
@@ -50,11 +67,11 @@ struct WallDashboard: View {
         audio(h)
     }
     private func glance(_ h: CGFloat) -> some View {
-        WallGlance(store: store, light: $light, openApps: openApps, openClock: openClock)
+        WallGlance(store: store, light: $light)
             .frame(width: 304, height: h)
     }
     private func lighting(_ h: CGFloat) -> some View {
-        WallLighting(store: store).frame(width: 304, height: h)
+        WallLighting(store: store, room: $room, panel: $panel).frame(width: 304, height: h)
     }
     private func audio(_ h: CGFloat) -> some View {
         WallAudio(store: store).frame(width: 304, height: h)
@@ -70,9 +87,10 @@ private struct WallScroll: ViewModifier {
 }
 
 struct WallPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduce
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.contentShape(.rect)
-            .scaleEffect(configuration.isPressed ? 0.93 : 1)
+            .scaleEffect(configuration.isPressed && !reduce ? 0.965 : 1)
             .animation(.spring(duration: 0.24), value: configuration.isPressed)
     }
 }
@@ -92,6 +110,8 @@ struct WallLevel: View {
     let label: String
     let value: Int?
     var symbol: String? = nil
+    var muted = false
+    var leadingIcon: String? = nil
     let commit: (Int) -> Void
     @GestureState private var preview: Int?
     private var amount: Int { preview ?? value ?? 0 }
@@ -112,12 +132,15 @@ struct WallLevel: View {
                 } else {
                     VStack(spacing: 6) {
                         HStack {
+                            if let leadingIcon { Image(systemName: leadingIcon) }
                             Text(label)
                             Spacer()
-                            Text(percent).foregroundStyle(.secondary)
+                            Text(muted && preview == nil ? "Muted" : percent).foregroundStyle(.secondary)
                         }
                         Capsule().fill(.primary.opacity(0.14)).frame(height: 13)
-                            .overlay(alignment: .leading) { Capsule().frame(width: geo.size.width * fraction) }
+                            .overlay(alignment: .leading) {
+                                Capsule().frame(width: geo.size.width * fraction).opacity(muted ? 0.45 : 1)
+                            }
                     }.frame(maxHeight: .infinity)
                 }
             }
@@ -138,7 +161,7 @@ struct WallLevel: View {
                         })
             )
 
-            .accessibilityElement().accessibilityLabel(label).accessibilityValue(percent)
+            .accessibilityElement().accessibilityLabel(label).accessibilityValue(muted ? "Muted, " + percent : percent)
             .accessibilityAdjustableAction { commit(min(100, max(0, amount + ($0 == .increment ? 5 : -5)))) }
         }.disabled(value == nil)
     }

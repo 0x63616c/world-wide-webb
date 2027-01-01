@@ -1,3 +1,4 @@
+import PanelKit
 import SwiftUI
 import XCTest
 
@@ -38,5 +39,38 @@ import XCTest
         XCTAssertEqual(WallSpeaker.bedroom.room(in: store.rooms)?.rawVolume, 18)
         XCTAssertEqual(WallSpeaker.bedroom.room(in: store.rooms)?.muted, false)
         XCTAssertEqual(store.lamps.brightness, 65)
+    }
+
+    func testRoomReadoutFollowsPowerBeforeAcknowledgement() throws {
+        var state = LampState()
+        let lamp = try JSONDecoder().decode(
+            PanelLamp.self,
+            from: Data(#"{"id":"mirror","available":true,"on":true,"brightness":42,"color":{"kelvin":4000}}"#.utf8))
+        state.readings[lamp.id] = lamp
+        let bedroom = WallRoom(lamps: state, room: .bedroom)
+        XCTAssertEqual(bedroom.level, 42)
+        XCTAssertEqual(bedroom.kelvin, 4000)
+        XCTAssertEqual(bedroom.tone, "4000 K")
+        XCTAssertEqual(WallRoom(lamps: state, room: .livingRoom).active.count, 0)
+        state.on[2] = false
+        let off = WallRoom(lamps: state, room: .bedroom)
+        XCTAssertEqual(off.tone, "Off")
+        XCTAssertEqual(off.level, 0)
+        XCTAssertNil(off.kelvin)
+    }
+
+    func testForecastUsesHouseDateAcrossYearBoundary() throws {
+        let date = try XCTUnwrap(
+            PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 59)))
+        XCTAssertEqual(WallGlance.key(date, offset: 0), "2026-12-31")
+        XCTAssertEqual(WallGlance.key(date, offset: 1), "2027-01-01")
+    }
+
+    func testReturnFromAlarmResetsDetail() {
+        let navigation = PanelNavigation()
+        navigation.openNativeAlarms()
+        navigation.returnHome()
+        XCTAssertTrue(navigation.showingHome)
+        XCTAssertFalse(navigation.detail)
     }
 }

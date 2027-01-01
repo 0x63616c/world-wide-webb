@@ -80,7 +80,10 @@ struct WallAudio: View {
         let room = speaker.room(in: store.rooms)
         let muted = room?.muted == true
         return HStack(spacing: 12) {
-            WallLevel(label: speaker.name, value: room?.rawVolume) { level in
+            WallLevel(
+                label: speaker.name, value: room?.rawVolume, muted: room?.muted == true,
+                leadingIcon: speaker == .tv ? "tv" : nil
+            ) { level in
                 if let room { store.send(.rawVolume(room.id, level)) }
             }.id(room?.id)
             Button {
@@ -113,8 +116,9 @@ struct WallAudio: View {
                         Text("mi")
                     }
                     HStack(spacing: 5) {
-                        if data.charging { Image(systemName: "bolt.fill") }
-                        Text(data.chargeLabel).foregroundStyle(.secondary)
+                        if data.charging && store.tesla.availability != .offline { Image(systemName: "bolt.fill") }
+                        Text(store.tesla.availability == .offline ? "Last known" : data.chargeLabel).foregroundStyle(
+                            .secondary)
                     }.font(.system(size: 18))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

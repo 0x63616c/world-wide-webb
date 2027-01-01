@@ -1,14 +1,15 @@
 # Codebase overview
 
 World Wide Webb is a native SwiftUI home-control app, backed by one Rust service and SQLite.
-The iPad design is the shared starting point for iPhone/Duo. The clock and slide-up
-launcher lead into Calendar, Weather, Lights, Climate, Tesla, Wi-Fi, Sonos, Timer, Photo Booth and Settings.
+The iPad design is the shared starting point for iPhone/Duo. The dashboard combines Stack,
+weather, lighting, Sonos and read-only Tesla data.
 Calendar, camera capture, notifications and system alarms use Apple frameworks where appropriate.
 
 ## Code map
 
 - `apple/App/Platform/PanelApp.swift`: production entry point, sessions and native feature wiring.
-- `apple/App/Apps`: launcher, app catalog UI, clock presentation, timer and connection settings.
+- `apple/App/Wall*.swift`: dashboard layout, Stack, lighting controls, weather and audio.
+- `apple/App/Apps`: canvas, display preferences, timer and input handling.
 - `apple/Design/LauncherIcons`: Icon Composer documents for the launcher icons; `tools/render_launcher_icons.sh`
   renders them into `PanelAssets`. `apple/Resources/AppIcon.icon` is the app icon.
 - `apple/App/Live`: shared feature providers; `Platform` connects native capabilities and live transport.

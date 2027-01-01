@@ -3,26 +3,17 @@ import SwiftUI
 
 struct WallLighting: View {
     let store: any HomeDataSource
-    @State private var room: Accessory = .bedroom
-    @State private var detail = false
-    @State private var hue = 0.6
-    @State private var saturation = 0.8
+    @Binding var room: Accessory
+    @Binding var panel: LightTab?
+    @State private var pulse = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
     private var paper: Color { Color(uiColor: .systemBackground) }
     private var lamps: LampState { store.lamps }
     private var live: Bool { store.status(for: .lights) == .live }
-    private var members: Range<Int> { LampState.members(room) }
-    private var active: [PanelLamp] { members.compactMap { lamps.readings[LampState.ids[$0]] }.filter(\.on) }
+    private var state: WallRoom { WallRoom(lamps: lamps, room: room) }
     private var ready: Bool { live && lamps.readings.values.contains { $0.available == true } }
     private var lit: Bool { lamps.anyOn || lamps.ceiling || lamps.cabinet }
-    private var kelvin: Int? {
-        guard let first = active.first?.color?.kelvin, (2000...6500).contains(first),
-            active.allSatisfy({ $0.color?.kelvin == first })
-        else {
-            return nil
-        }
-        return Int(first.rounded())
-    }
+    private var kelvin: Int? { state.kelvin }
 
     var body: some View {
         GeometryReader { geo in
@@ -34,14 +25,15 @@ struct WallLighting: View {
                     VStack(spacing: 6) {
                         HStack(spacing: 0) {
                             Button {
-                                detail = true
+                                panel = .lamps
                             } label: {
                                 roomInfo
                             }
-                            TemperatureDial(value: kelvin) { store.send(.adjust(room, kelvin: $0)) }
-                        }
+                            TemperatureDial(value: kelvin) { store.send(.adjust(room, kelvin: $0)) }.disabled(
+                                !state.available)
+                        }.background { Color.clear.contentShape(.rect).onTapGesture { panel = .lamps } }
                         Button {
-                            detail = true
+                            panel = state.active.contains { $0.color?.xy != nil } ? .color : .white
                         } label: {
                             HStack {
                                 Image(systemName: "slider.horizontal.3")
@@ -59,8 +51,7 @@ struct WallLighting: View {
                 power.frame(height: h * 0.125).disabled(!live)
             }
         }
-        .sheet(isPresented: $detail) { controls }
-        .animation(.smooth(duration: 0.25), value: lamps.on)
+
     }
 
     private var quick: some View {
@@ -76,7 +67,11 @@ struct WallLighting: View {
                     key(.cabinet, "Counter", "counter")
                 }
             }.frame(width: 144)
-            WallLevel(label: "Lamp brightness", value: live ? lamps.brightness : nil, symbol: "sun.max") { value in
+            WallLevel(
+                label: "Lamp brightness",
+                value: live ? (ready ? WallRoom(lamps: lamps, room: .lamps).level : lamps.brightness) : nil,
+                symbol: "sun.max"
+            ) { value in
                 if ready { store.send(.adjust(.lamps, pct: value)) } else { store.send(.brightness(value)) }
             }
             WallLevel(
@@ -97,7 +92,10 @@ struct WallLighting: View {
             VStack(spacing: 4) {
                 Circle().fill(.primary.opacity(on ? 1 : 0.14))
                     .overlay(
-                        lampIcon(icon).foregroundStyle(on ? paper : Color.primary))
+                        lampIcon(icon).foregroundStyle(on ? paper : Color.primary)
+                    )
+                    .animation(reduce ? nil : .easeOut(duration: 0.19), value: on)
+                    .modifier(LightPulse(trigger: pulse))
                 Text(name).font(.system(size: 15, weight: .medium))
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.disabled(!live).accessibilityLabel(group == .livingRoom ? "Living room lamps" : group.name)
@@ -133,9 +131,10 @@ struct WallLighting: View {
                     && lamps.readings.values.allSatisfy {
                         $0.on && $0.brightness == scene.1
                             && (scene.2 == nil
-                                ? Self.matches($0, hex: "#856bef") : $0.color?.kelvin == scene.2.map(Double.init))
+                                ? WallRoom.matches($0, hex: "#856bef") : $0.color?.kelvin == scene.2.map(Double.init))
                     }
                 Button {
+                    pulse += 1
                     store.send(.adjust(.lamps, pct: scene.1, kelvin: scene.2, hex: scene.2 == nil ? "#856bef" : nil))
                 } label: {
                     Text(scene.0).font(.system(size: 18)).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,11 +144,6 @@ struct WallLighting: View {
             }
         }.opacity(ready ? 1 : 0.4)
     }
-    private var activeSummary: String {
-        let unavailable = members.count { lamps.readings[LampState.ids[$0]]?.available != true }
-        if unavailable > 0 { return "\(active.count) on · \(unavailable) offline" }
-        return "●  \(active.count) of \(members.count) on"
-    }
     private var roomInfo: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
@@ -157,20 +151,21 @@ struct WallLighting: View {
                 Image(systemName: "chevron.down").font(.system(size: 14))
             }
             .font(.system(size: 22))
-            Text(activeSummary).font(.system(size: 17)).foregroundStyle(.secondary)
+            Text("●  " + state.summary).font(.system(size: 17)).foregroundStyle(.secondary)
             Spacer()
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 if let kelvin {
                     Text(String(kelvin)).tracking(-2)
                     Text("K").font(.system(size: 21))
                 } else {
-                    Text(active.isEmpty ? "Off" : active.allSatisfy { $0.color?.xy != nil } ? "Color" : "Mixed")
+                    Text(state.tone)
                 }
             }.font(.system(size: 46)).padding(.bottom, 18)
         }.padding(.leading, 4).frame(width: 132, alignment: .leading)
     }
     private var power: some View {
         Button {
+            pulse += 1
             store.send(.setAllLights(!lit))
         } label: {
             HStack {
@@ -178,102 +173,97 @@ struct WallLighting: View {
                     .system(size: 24, weight: .medium)
                 ).tracking(-0.8).padding(.leading, 14)
                 Spacer()
-                TimelineView(.animation(minimumInterval: 1 / 12, paused: reduce || !lit)) { timeline in
-                    let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6)
-                    HStack(spacing: 6) {
-                        ForEach(0..<2, id: \.self) { _ in
-                            Circle().overlay(
-                                Circle().fill(Color.primary).frame(width: 17, height: 17)
-                                    .offset(x: reduce ? -6 : 8 * sin(phase * Double.pi / 3), y: -7)
-                            )
-                            .scaleEffect(y: lit && (reduce || phase > 0.16) ? 1 : 0.12)
-                        }
-                    }.frame(width: 110)
-                }
+                WallEyes(open: lit).frame(width: 110, height: 52)
             }.padding(12).foregroundStyle(paper).background(Color.primary, in: Capsule())
         }
+        .modifier(LightPulse(trigger: pulse))
     }
-    // Match the server's sRGB -> CIE xy conversion and tolerance against
-    // reported lamp state so a physical change clears the selected preset.
-    private static func matches(_ lamp: PanelLamp, hex: String) -> Bool {
-        guard let xy = lamp.color?.xy, xy.count == 2, let rgb = Int(hex.dropFirst(), radix: 16) else { return false }
-        func channel(_ shift: Int) -> Double {
-            let n = Double((rgb >> shift) & 255) / 255
-            return n <= 0.04045 ? n / 12.92 : pow((n + 0.055) / 1.055, 2.4)
+}
+
+private struct LightPulse: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View {
+        let reduce = reduce
+        return content.keyframeAnimator(initialValue: CGFloat(1), trigger: trigger) { view, scale in
+            view.scaleEffect(reduce ? 1 : scale)
+        } keyframes: { _ in
+            CubicKeyframe(0.90, duration: 0.09)
+            CubicKeyframe(1.045, duration: 0.15)
+            CubicKeyframe(1, duration: 0.15)
         }
-        let r = channel(16)
-        let g = channel(8)
-        let b = channel(0)
-        let x = 0.4124 * r + 0.3576 * g + 0.1805 * b
-        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        let z = 0.0193 * r + 0.1192 * g + 0.9505 * b
-        return abs(x / (x + y + z) - xy[0]) <= 0.005 && abs(y / (x + y + z) - xy[1]) <= 0.005
     }
-    private static let colors = [
-        ("Red", "#ff5a52"), ("Coral", "#ff8676"), ("Amber", "#ffb132"), ("Lemon", "#ffe76d"), ("Lime", "#bcdf45"),
-        ("Jade", "#56d49c"), ("Aqua", "#43d7d6"), ("Sky", "#65baff"), ("Blue", "#5165ff"), ("Violet", "#a283fc"),
-        ("Orchid", "#de89fa"), ("Pink", "#ff76af"),
-    ]
-    private var controls: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    Picker("Room", selection: $room) {
-                        Text("Bedroom").tag(Accessory.bedroom)
-                        Text("Living room").tag(Accessory.livingRoom)
-                    }.pickerStyle(.segmented)
-                    if ready {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112))]) {
-                            ForEach(members, id: \.self) { i in
-                                let id = LampState.ids[i]
-                                let available = lamps.readings[id]?.available == true
-                                choice(LampState.names[i], lamps.on[i]) { store.send(.lamp(id, !lamps.on[i])) }
-                                    .disabled(!available).opacity(available ? 1 : 0.4)
-                            }
-                        }
-                        WallLevel(label: "Brightness", value: SonosVolumeBalance.average(active.map(\.brightness))) {
-                            store.send(.adjust(room, pct: $0))
-                        }.frame(height: 56)
-                        HStack {
-                            ForEach([2200, 2700, 3900, 5000, 6500], id: \.self) { k in
-                                choice("\(k)K", kelvin == k) { store.send(.adjust(room, kelvin: k)) }
-                            }
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92))]) {
-                            ForEach(Self.colors, id: \.0) { color in
-                                choice(color.0, !active.isEmpty && active.allSatisfy { Self.matches($0, hex: color.1) })
-                                { store.send(.adjust(room, hex: color.1)) }
-                            }
-                        }
-                        VStack {
-                            HStack {
-                                Text("Hue")
-                                Slider(value: $hue)
-                                Text("\(Int(hue*360))°")
-                            }
-                            HStack {
-                                Text("Saturation")
-                                Slider(value: $saturation)
-                                Text("\(Int(saturation*100))%")
-                            }
-                            choice("Apply custom color", true) {
-                                store.send(.adjust(room, hex: LampColor.hex(hue: hue, saturation: saturation)))
-                            }
-                        }
-                    } else {
-                        Text("Lights unavailable")
-                    }
-                }.padding(22)
-            }.navigationTitle("White & color").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Done") { detail = false } }
-        }.buttonStyle(WallPress()).tint(.primary)
+}
+
+private struct WallEyes: View {
+    let open: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduce || !open)) { time in
+            let phase = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5.7)
+            let blink = reduce ? 1 : max(0.08, min(1, abs(phase - 3.25) / 0.115))
+            HStack(spacing: 6) {
+                ForEach(0..<2, id: \.self) { _ in
+                    WallEye(opening: open ? blink : 0, gaze: reduce ? -5 : 8 * sin(phase * 2 * Double.pi / 5.7))
+                        .frame(width: 52, height: 52)
+                        .animation(reduce ? nil : .smooth(duration: 0.2), value: open)
+                }
+            }
+        }.accessibilityHidden(true)
     }
-    private func choice(_ text: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(text).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 46)
-                .foregroundStyle(selected ? paper : Color.primary)
-                .background(.primary.opacity(selected ? 1 : 0.10), in: Capsule())
+}
+
+// One continuous outline closes around the pupil, ending in a curved lid.
+nonisolated private struct WallEye: View, Animatable {
+    var opening: Double
+    let gaze: Double
+    var animatableData: Double {
+        get { opening }
+        set { opening = newValue }
+    }
+    var body: some View {
+        Canvas { context, _ in
+            let t = opening
+            let width = 16 + 7 * t
+            let left = CGPoint(x: 26 - width, y: 25 + t)
+            let right = CGPoint(x: 26 + width, y: 25 + t)
+            // Interpolate four quarter circles into the two halves of one lid.
+            let bend = 8.5 * (1 - t)
+            let middle = left.y + bend
+            let tangent = width * 0.552285
+            let rise = tangent * t
+            let inset = width * (1 - t) / 3
+            var shape = Path()
+            shape.move(to: left)
+            for sign: Double in [-1, 1] {
+                let a = sign < 0 ? left : right
+                let b = sign < 0 ? right : left
+                let apex = middle + sign * width * t
+                shape.addCurve(
+                    to: CGPoint(x: 26, y: apex),
+                    control1: CGPoint(x: a.x - sign * inset, y: a.y + bend * 2 / 3 + sign * rise),
+                    control2: CGPoint(x: 26 + sign * tangent, y: apex))
+                shape.addCurve(
+                    to: b,
+                    control1: CGPoint(x: 26 - sign * tangent, y: apex),
+                    control2: CGPoint(x: b.x + sign * inset, y: b.y + bend * 2 / 3 + sign * rise))
+            }
+            shape.closeSubpath()
+            context.fill(shape, with: .foreground)
+            context.stroke(shape, with: .foreground, style: StrokeStyle(lineWidth: 5.7, lineJoin: .round))
+            context.clip(to: shape)
+            context.fill(Path(ellipseIn: CGRect(x: 17 + gaze, y: 11, width: 18, height: 18)), with: .color(.primary))
         }
+    }
+}
+
+private struct DialTrack: Shape {
+    func path(in rect: CGRect) -> Path {
+        var arc = Path()
+        arc.addArc(
+            center: .init(x: rect.maxX - 6, y: rect.maxY - 6), radius: max(1, min(rect.width, rect.height) - 23),
+            startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        return arc.strokedPath(StrokeStyle(lineWidth: 54, lineCap: .round))
     }
 }
 
@@ -283,7 +273,7 @@ private struct TemperatureDial: View {
     @GestureState private var draft: Int?
     private var current: Int? { draft ?? value }
     private func read(_ location: CGPoint, _ size: CGSize) -> Int {
-        let angle = atan2(max(0, size.height - location.y), max(0, size.width - location.x))
+        let angle = atan2(max(0, size.height - 6 - location.y), max(0, size.width - 6 - location.x))
         return 2000 + Int((angle / (CGFloat.pi / 2) * 45).rounded()) * 100
     }
     var body: some View {
@@ -317,7 +307,7 @@ private struct TemperatureDial: View {
                     Text(draft != nil ? "\(current)K" : current < 3300 ? "Warm" : current < 4600 ? "Neutral" : "Cool")
                         .padding(.bottom, 32).padding(.trailing, 13)
                 }
-            }.contentShape(.rect)
+            }.contentShape(DialTrack())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .updating($draft) { drag, state, _ in state = read(drag.location, geo.size) }
