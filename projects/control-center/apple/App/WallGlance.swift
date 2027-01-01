@@ -263,30 +263,27 @@ struct StackTime: View {
             let scale = min(geo.size.width / (expanded ? 790 : 490), geo.size.height / (expanded ? 190 : 490))
             ZStack {
                 ForEach(0..<4, id: \.self) { index in
-                    let left = index / 2 * 2
-                    let a = digits[left]
-                    let b = digits[left + 1]
-                    let w: CGFloat = a == 1 ? 79 : 105
-                    let span: CGFloat = (a == 1 || b == 1 ? 293 : 337) * (expanded ? 1 : 0.93)
-                    let stretch = span / (w + 33 + (b == 1 ? 79 : 105))
-                    let x =
-                        (expanded ? (left == 0 ? -218.0 : 218.0) : 0) - span / 2
-                        + (index % 2 == 1 ? (w + 33) * stretch : 0)
-                    let y: CGFloat = expanded ? 0 : (left == 0 ? -97 : 97)
+                    let digit = digits[index]
+                    let stretch: CGFloat = expanded ? 1.39 : 1.29
+                    let x: CGFloat =
+                        (expanded ? (index < 2 ? -218 : 218) : 0)
+                        + (index.isMultiple(of: 2) ? -69 : 69) * stretch
+                    let y: CGFloat = expanded ? 0 : (index < 2 ? -97 : 97)
+                    // Keep the slots fixed. Only the artwork inside a slot varies in width.
                     ZStack {
                         Canvas { ctx, _ in
                             ctx.scaleBy(x: scale * stretch, y: scale)
-                            ctx.translateBy(x: 16, y: 10)
+                            ctx.translateBy(x: digit == 1 ? 32 : 18, y: 15)
                             ctx.stroke(
-                                Self.paths[digits[index]], with: .foreground,
+                                Self.paths[digit], with: .foreground,
                                 style: StrokeStyle(lineWidth: 36, lineCap: .round, lineJoin: .round))
-                        }.id(digits[index])
+                        }.id(digit)
                             .transition(.asymmetric(insertion: .move(edge: .bottom), removal: .move(edge: .top)))
-                    }.frame(width: 144 * stretch * scale, height: 184 * scale).clipped()
-                        .offset(x: (x + 56 * stretch) * scale, y: y * scale)
+                    }.frame(width: 138 * stretch * scale, height: 194 * scale).clipped()
+                        .offset(x: x * scale, y: y * scale)
                         .animation(
-                            rolling && !reduce ? .smooth(duration: 0.48).delay(Double(3 - index) * 0.042) : nil,
-                            value: digits)
+                            rolling && !reduce ? .smooth(duration: 0.52).delay(Double(3 - index) * 0.042) : nil,
+                            value: digit)
                 }
                 if expanded {
                     ForEach([-1, 1], id: \.self) { i in
