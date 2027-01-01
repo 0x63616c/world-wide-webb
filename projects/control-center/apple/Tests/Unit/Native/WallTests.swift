@@ -5,6 +5,75 @@ import XCTest
 @testable import Panel
 
 @MainActor final class WallTests: XCTestCase {
+    func testRelativeDragStartsFromCurrentLevelAndReversesAtLimits() {
+        var track = RelativeLevel(65)
+        XCTAssertEqual(track.sample(0, length: 200), 65)
+        XCTAssertEqual(track.sample(20, length: 200), 75)
+        XCTAssertEqual(track.sample(110, length: 200), 100)
+        XCTAssertEqual(track.sample(100, length: 200), 95)
+        XCTAssertEqual(track.sample(-120, length: 200), 0)
+        XCTAssertEqual(track.sample(-100, length: 200), 10)
+        var dial = RelativeLevel(2700, range: 2000...6500, step: 50)
+        XCTAssertEqual(dial.sample(20, length: 200), 3150)
+        XCTAssertEqual(dial.sample(-100, length: 200), 2000)
+    }
+
+    func testRelativeMasterVolumePreservesTVAndDeviceOrder() throws {
+        let store = MockHomeDataSource()
+        let mix = WallSpeaker.balance(store.rooms)
+        var track = RelativeLevel(SonosVolumeBalance.average(Array(mix.levels.values)))
+        let value = track.sample(20, length: 200)
+        XCTAssertEqual(value, 31)
+        let tv = WallSpeaker.tv.room(in: store.rooms)?.rawVolume
+        store.send(.roomVolumes(mix.adjusted(to: value)))
+        XCTAssertEqual(WallSpeaker.tv.room(in: store.rooms)?.rawVolume, tv)
+        XCTAssertEqual(WallSpeaker.balance(store.rooms).levels, mix.adjusted(to: value))
+    }
+
+    func testRestoreTargetsOnlyPreviouslyLitDevices() throws {
+        let store = MockHomeDataSource()
+        var state = store.lamps
+        state.on = [false, false, true, false, false, false, true, false]
+        state.ceiling = true
+        state.cabinet = false
+        XCTAssertNil(LightMemory(state))
+        for id in ["mirror", "desk"] {
+            let data = Data(#"{"id":"\#(id)","available":true,"on":true,"brightness":42,"color":{"kelvin":4000}}"#.utf8)
+            state.readings[id] = try JSONDecoder().decode(PanelLamp.self, from: data)
+        }
+        let memory = try XCTUnwrap(LightMemory(state))
+        XCTAssertFalse(memory.canResume(state))
+        var off = state
+        off.on = Array(repeating: false, count: 8)
+        off.ceiling = false
+        store.send(.setAllLights(false))
+        XCTAssertTrue(memory.canResume(off))
+        var offline = off
+        offline.readings.removeValue(forKey: "desk")
+        XCTAssertFalse(memory.canResume(offline))
+        XCTAssertEqual(memory.commands.count, 3)
+        for command in memory.commands { store.send(command) }
+        XCTAssertEqual(store.lamps.on, state.on)
+        XCTAssertTrue(store.lamps.ceiling)
+        XCTAssertFalse(store.lamps.cabinet)
+    }
+
+    func testClockHorizonUsesAvailableHoursOnly() throws {
+        let date = try XCTUnwrap(
+            PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 12, minute: 59)))
+        let next = WallClock.sample(780, on: date)
+        XCTAssertEqual(StackTime.digits(date), [1, 2, 5, 9])
+        XCTAssertEqual(StackTime.digits(next), [1, 3, 0, 0])
+        XCTAssertEqual(WallClock.minute(next), 780)
+        var weather = WeatherState()
+        weather.hours = [HourForecast(id: 0, time: "1pm", temperature: 62, feels: 60, symbol: "sun.max", instant: next)]
+        weather.sunrise = WallClock.sample(420, on: date)
+        weather.sunset = WallClock.sample(1010, on: date)
+        XCTAssertEqual(WallClock.forecast(next, weather: weather), 62)
+        XCTAssertNil(WallClock.forecast(date, weather: weather))
+        XCTAssertEqual(WallHills.daylight(next, weather: weather), 1)
+        XCTAssertEqual(WallHills.daylight(WallClock.sample(1100, on: date), weather: weather), 0)
+    }
     func testStackUsesHouseTimeAndDefaultsTo24Hours() throws {
         let date = try XCTUnwrap(
             PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 13, minute: 7)))

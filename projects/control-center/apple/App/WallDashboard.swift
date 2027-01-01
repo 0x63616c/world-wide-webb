@@ -1,10 +1,12 @@
 import SwiftUI
 
+enum WallPanel { case lamps, mixer, clock }
+
 struct WallDashboard: View {
     let store: any HomeDataSource
     @Environment(\.panelContentInsets) private var insets
-    @State private var room: Accessory = .bedroom
-    @State private var panel: LightTab?
+    @State private var feedback = WallFeedback()
+    @State private var panel: WallPanel?
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("wall.light") private var light = false
 
@@ -48,13 +50,26 @@ struct WallDashboard: View {
             if let panel {
                 Color.black.opacity(0.56).ignoresSafeArea()
                     .onTapGesture { self.panel = nil }.accessibilityHidden(true)
-                WallLightPanel(store: store, room: $room, tab: panel, close: { self.panel = nil })
-                    .padding(insets).padding(12)
-                    .transition(
-                        reduce ? .opacity : .scale(scale: 0.82, anchor: .init(x: 0.5, y: 0.7)).combined(with: .opacity))
+                Group {
+                    switch panel {
+                    case .lamps: WallLightPanel(store: store, close: dismiss)
+                    case .mixer: WallMixer(store: store, close: dismiss)
+                    case .clock: WallClock(store: store, close: dismiss)
+                    }
+                }
+                .padding(insets).padding(12)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape, dismiss)
+                .onKeyPress(.escape) {
+                    dismiss()
+                    return .handled
+                }
+                .transition(
+                    reduce ? .opacity : .scale(scale: 0.82, anchor: .init(x: 0.5, y: 0.7)).combined(with: .opacity))
             }
         }
         .animation(reduce ? nil : .spring(duration: 0.36, bounce: 0.18), value: panel != nil)
+        .environment(feedback)
         .buttonStyle(WallPress())
         .foregroundStyle(Color.primary)
         .tint(.primary)
@@ -62,20 +77,21 @@ struct WallDashboard: View {
         .environment(\.colorScheme, light ? .light : .dark)
     }
 
+    private func dismiss() { panel = nil }
     @ViewBuilder private func columns(_ h: CGFloat) -> some View {
         glance(h)
         lighting(h)
         audio(h)
     }
     private func glance(_ h: CGFloat) -> some View {
-        WallGlance(store: store, light: $light)
+        WallGlance(store: store, light: $light, openClock: { panel = .clock })
             .frame(width: 304, height: h)
     }
     private func lighting(_ h: CGFloat) -> some View {
-        WallLighting(store: store, room: $room, panel: $panel).frame(width: 304, height: h)
+        WallLighting(store: store, panel: $panel).frame(width: 304, height: h)
     }
     private func audio(_ h: CGFloat) -> some View {
-        WallAudio(store: store).frame(width: 304, height: h)
+        WallAudio(store: store, openMixer: { panel = .mixer }).frame(width: 304, height: h)
     }
 }
 
@@ -101,7 +117,11 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
         return frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(height: height)
-            .background(Color.primary.opacity(0.072), in: shape)
+            .background(
+                LinearGradient(
+                    colors: [.primary.opacity(0.118), .primary.opacity(0.073)], startPoint: .topLeading,
+                    endPoint: .bottomTrailing), in: shape
+            )
             .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
     }
 }
@@ -113,8 +133,9 @@ struct WallLevel: View {
     var symbol: String? = nil
     var muted = false
     var leadingIcon: String? = nil
+    var showMeter = true
     let commit: (Int) -> Void
-    @GestureState private var preview: Int?
+    @State private var preview: Int?
     private var amount: Int { preview ?? value ?? 0 }
     private var fraction: CGFloat { CGFloat(amount) / 100 }
     private var percent: String { value == nil ? "—" : "\(amount)%" }
@@ -124,6 +145,9 @@ struct WallLevel: View {
                 if let symbol {
                     ZStack {
                         Capsule().fill(.primary.opacity(0.14))
+                        VStack(spacing: 7) {
+                            ForEach(0..<10, id: \.self) { _ in Capsule().frame(width: 7, height: 1) }
+                        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         legend(symbol)
                         ZStack {
                             Rectangle().fill(Color.primary)
@@ -146,22 +170,12 @@ struct WallLevel: View {
                 }
             }
             .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .updating($preview) { drag, state, _ in
-                        if aligned(drag.translation) { state = level(drag.location, geo.size) }
-                    }
-                    .onEnded { drag in
-                        if aligned(drag.translation) { commit(level(drag.location, geo.size)) }
-                    }
-                    .exclusively(
-                        before: SpatialTapGesture().onEnded { tap in
-                            if symbol != nil || tap.location.y >= geo.size.height / 2 {
-                                commit(level(tap.location, geo.size))
-                            }
-                        })
+            .modifier(
+                WallDrag(
+                    label: symbol == "speaker.wave.2.fill" ? "Master volume" : label,
+                    value: value, vertical: symbol != nil, length: symbol == nil ? geo.size.width : geo.size.height,
+                    showMeter: showMeter, preview: $preview, commit: commit)
             )
-
             .accessibilityElement().accessibilityLabel(label).accessibilityValue(muted ? "Muted, " + percent : percent)
             .accessibilityAdjustableAction { commit(min(100, max(0, amount + ($0 == .increment ? 5 : -5)))) }
         }.disabled(value == nil)
@@ -172,13 +186,5 @@ struct WallLevel: View {
             Spacer()
             Image(systemName: symbol).font(.system(size: 25))
         }.padding(.vertical, 18)
-    }
-    private func aligned(_ translation: CGSize) -> Bool {
-        let horizontal = abs(translation.width) > abs(translation.height)
-        return horizontal == (symbol == nil)
-    }
-    private func level(_ point: CGPoint, _ size: CGSize) -> Int {
-        let ratio = symbol == nil ? point.x / max(1, size.width) : 1 - point.y / max(1, size.height)
-        return Int((min(1, max(0, ratio)) * 100).rounded())
     }
 }
