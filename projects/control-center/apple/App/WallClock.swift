@@ -56,9 +56,15 @@ struct WallClock: View {
                             Button {
                                 browse = nil
                             } label: {
-                                Text("●  Live").frame(width: 76, height: 44)
-                                    .foregroundStyle(minute == nil ? .black : .white)
-                                    .background(.white.opacity(minute == nil ? 1 : 0.14), in: Capsule())
+                                HStack(spacing: compact ? 7 : 9) {
+                                    Circle().frame(width: compact ? 8 : 10, height: compact ? 8 : 10)
+                                    Text("Live").font(.system(size: compact ? 16 : 20, weight: .medium))
+                                }
+                                .fixedSize()
+                                .padding(.horizontal, compact ? 14 : 18)
+                                .frame(height: compact ? 44 : 46)
+                                .foregroundStyle(minute == nil ? .black : .white)
+                                .background(.white.opacity(minute == nil ? 1 : 0.14), in: Capsule())
                             }.accessibilityLabel("Return to live time")
                         }
                     }.padding(compact ? 12 : 24)

@@ -74,6 +74,20 @@ import XCTest
         XCTAssertEqual(WallHills.daylight(next, weather: weather), 1)
         XCTAssertEqual(WallHills.daylight(WallClock.sample(1100, on: date), weather: weather), 0)
     }
+    func testStackMinuteRollChangesOnlyAffectedDigits() throws {
+        let date = try XCTUnwrap(
+            PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 15, minute: 41)))
+        func changedSlots(after minutes: Int) -> [Int] {
+            let start = date.addingTimeInterval(TimeInterval(minutes * 60))
+            let before = StackTime.digits(start)
+            let after = StackTime.digits(start.addingTimeInterval(60))
+            return before.indices.filter { before[$0] != after[$0] }
+        }
+        XCTAssertEqual(changedSlots(after: 0), [3])  // 15:41 to 15:42
+        XCTAssertEqual(changedSlots(after: 8), [2, 3])  // 15:49 to 15:50
+        XCTAssertEqual(changedSlots(after: 18), [1, 2, 3])  // 15:59 to 16:00
+    }
+
     func testStackUsesHouseTimeAndDefaultsTo24Hours() throws {
         let date = try XCTUnwrap(
             PanelTimeZone.calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 13, minute: 7)))
